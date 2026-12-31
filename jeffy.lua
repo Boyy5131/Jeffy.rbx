@@ -1,4 +1,228 @@
- BackgroundColor3 = WHITE, BackgroundTransparency = 0 })
+-- CommandHub: LocalScript for StarterPlayer > StarterPlayerScripts. J toggles.
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
+local UIS = game:GetService("UserInputService")
+local Lighting = game:GetService("Lighting")
+local SoundService = game:GetService("SoundService")
+
+local player = Players.LocalPlayer
+local OWNERS = { "Razvi531" }
+local HUB_ADMIN = false
+if not RunService:IsStudio() and not table.find(OWNERS, player.Name) then
+	local remote = game:GetService("ReplicatedStorage"):WaitForChild("CommandHubAdmin", 10)
+	HUB_ADMIN = remote ~= nil and remote:InvokeServer("check", "") == true
+	if not HUB_ADMIN then return end
+end
+local playerGui = player:WaitForChild("PlayerGui")
+local old = playerGui:FindFirstChild("CommandHub")
+if old then old:Destroy() end
+
+local showTab, applyTheme
+local dockHolder, dock
+local isOpen = false
+local cornerBase = setmetatable({}, { __mode = "k" })
+local whiteText = setmetatable({}, { __mode = "k" })
+local perf = { on = false, listeners = {} }
+local extra = {}
+local conns = {}
+local function connect(signal, fn)
+	local c = signal:Connect(fn)
+	table.insert(conns, c)
+	return c
+end
+
+---------------------------------------------------------------- Theme
+local THEMES = {
+	["Obsidian"] = { tint = Color3.fromRGB(12, 12, 12), accent = Color3.fromRGB(215, 215, 215) },
+	["Pearl"] = { tint = Color3.fromRGB(190, 190, 190), accent = Color3.fromRGB(255, 255, 255) },
+	["Graphite"] = { tint = Color3.fromRGB(80, 80, 80), accent = Color3.fromRGB(235, 235, 235) },
+	["Liquid Glass"] = { tint = Color3.fromRGB(125, 125, 125), accent = Color3.fromRGB(245, 245, 245) },
+	["Frosted Glass"] = { tint = Color3.fromRGB(165, 165, 165), accent = Color3.fromRGB(255, 255, 255) },
+	["Smoked Glass"] = { tint = Color3.fromRGB(45, 45, 45), accent = Color3.fromRGB(225, 225, 225) },
+}
+local THEME_ORDER = { "Liquid Glass", "Frosted Glass", "Smoked Glass", "Obsidian", "Pearl", "Graphite" }
+local settings = { theme = "Liquid Glass", accent = nil, scale = 1, transparency = 0.88, blur = 30, glass = 0.45, anims = true, sounds = true,
+	text = 1, panel = 0.75, side = 0, dockTop = false, profile = "Right", chips = "Bottom right",
+	quick = "Right", windows = "Auto", offset = {}, round = 1.35, speed = 1, dim = 0.1, lock = false, tint = nil, textColor = Color3.new(1, 1, 1) }
+local WHITE = Color3.new(1, 1, 1)
+local MUTED = Color3.fromRGB(225, 225, 225)
+
+local themed, glassParts, rims = {}, {}, {}
+local onTheme = {}
+local function colorOf(key)
+	if key == "accent" then return settings.accent or THEMES[settings.theme].accent end
+	return settings.tint or THEMES[settings.theme].tint
+end
+local function themeBind(obj, prop, key)
+	themed[obj] = { prop, key }
+	obj[prop] = colorOf(key)
+	obj.Destroying:Connect(function() themed[obj] = nil end)
+end
+
+local function tween(obj, props, t, style)
+	if not settings.anims then
+		for k, v in props do obj[k] = v end
+		return
+	end
+	TweenService:Create(obj, TweenInfo.new((t or 0.22) / settings.speed, style or Enum.EasingStyle.Quint, Enum.EasingDirection.Out), props):Play()
+end
+
+---------------------------------------------------------------- UI factory
+local function new(class, props, children)
+	local o = Instance.new(class)
+	for k, v in props or {} do
+		if k ~= "Parent" then o[k] = v end
+	end
+	for _, c in children or {} do c.Parent = o end
+	if props and props.Parent then o.Parent = props.Parent end
+	return o
+end
+local function corner(p, r) return new("UICorner", { CornerRadius = UDim.new(0, r or 14), Parent = p }) end
+local function stroke(p, transparency, thickness, color)
+	return new("UIStroke", { Color = color or WHITE, Transparency = transparency, Thickness = thickness or 1,
+		ApplyStrokeMode = Enum.ApplyStrokeMode.Border, Parent = p })
+end
+local function box(parent, x, y, w, h, props)
+	local f = new("Frame", { Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(w, h), BackgroundTransparency = 1, BorderSizePixel = 0 })
+	for k, v in props or {} do f[k] = v end
+	f.Parent = parent
+	return f
+end
+local function label(parent, text, x, y, w, h, size, color, font, align)
+	return new("TextLabel", { Parent = parent, BackgroundTransparency = 1, Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(w, h),
+		Text = text, TextSize = size or 14, TextColor3 = color or WHITE, Font = font or Enum.Font.BuilderSans,
+		TextXAlignment = align or Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd })
+end
+
+local uiGroup = new("SoundGroup", { Name = "JeffyUI", Volume = 1, Parent = SoundService })
+new("ReverbSoundEffect", { DecayTime = 0.9, Density = 0.7, Diffusion = 0.8, DryLevel = 0, WetLevel = -14, Parent = uiGroup })
+new("EqualizerSoundEffect", { LowGain = -8, MidGain = -2, HighGain = 1, Parent = uiGroup })
+local PING, TICK = "rbxasset://sounds/electronicpingshort.wav", "rbxasset://sounds/clickfast.wav"
+-- Each note: sound, pitch, volume, delay
+local SOUND = {
+	click = { { TICK, 1.6, 0.25, 0 }, { PING, 2.0, 0.04, 0.01 } },
+	hover = { { TICK, 2.8, 0.05, 0 } },
+	open = { { PING, 0.95, 0.09, 0 }, { PING, 1.19, 0.08, 0.055 }, { PING, 1.43, 0.07, 0.11 } },
+	close = { { PING, 1.43, 0.07, 0 }, { PING, 1.19, 0.07, 0.05 }, { PING, 0.95, 0.08, 0.1 } },
+	on = { { PING, 1.19, 0.09, 0 }, { PING, 1.78, 0.08, 0.07 } },
+	off = { { PING, 1.78, 0.07, 0 }, { PING, 1.19, 0.08, 0.07 } },
+	mini = { { PING, 1.9, 0.06, 0 }, { TICK, 0.9, 0.2, 0.04 } },
+	error = { { PING, 0.6, 0.12, 0 }, { PING, 0.56, 0.12, 0.09 } },
+}
+local Debris = game:GetService("Debris")
+local function playSfx(name)
+	if not settings.sounds then return end
+	for _, n in SOUND[name] do
+		task.delay(n[4], function()
+			local x = new("Sound", { SoundId = n[1], PlaybackSpeed = n[2], Volume = n[3], SoundGroup = uiGroup, Parent = uiGroup })
+			x:Play()
+			Debris:AddItem(x, 2)
+		end)
+	end
+end
+local function click() playSfx("click") end
+
+local function hoverable(b)
+	local s = new("UIScale", { Parent = b })
+	local edge = b:FindFirstChildOfClass("UIStroke")
+	local sweep = new("Frame", { Name = "Sweep", Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0, Parent = b })
+	local round = b:FindFirstChildOfClass("UICorner")
+	if round then round:Clone().Parent = sweep end
+	local band = new("UIGradient", { Rotation = 20, Offset = Vector2.new(-1, 0), Parent = sweep, Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.35, 1), NumberSequenceKeypoint.new(0.5, 0.78),
+		NumberSequenceKeypoint.new(0.65, 1), NumberSequenceKeypoint.new(1, 1) }) })
+	b.MouseEnter:Connect(function()
+		playSfx("hover")
+		band.Offset = Vector2.new(-1, 0)
+		tween(band, { Offset = Vector2.new(1, 0) }, 0.6, Enum.EasingStyle.Sine)
+		tween(s, { Scale = 1.035 }, 0.15)
+		if edge then tween(edge, { Transparency = 0.45 }, 0.15) end
+	end)
+	b.MouseLeave:Connect(function()
+		tween(s, { Scale = 1 }, 0.15)
+		if edge then tween(edge, { Transparency = 0.84 }, 0.2) end
+	end)
+	b.MouseButton1Down:Connect(function() tween(s, { Scale = 0.9 }, 0.08) end)
+	b.MouseButton1Up:Connect(function() tween(s, { Scale = 1.035 }, 0.5, Enum.EasingStyle.Elastic) end)
+end
+local function button(parent, text, x, y, w, h, fn, accent)
+	local b = new("TextButton", { Parent = parent, Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(w, h), AutoButtonColor = false,
+		Text = text, TextColor3 = WHITE, TextSize = 14, Font = Enum.Font.BuilderSansMedium, BackgroundColor3 = WHITE,
+		BackgroundTransparency = accent and 0.72 or 0.9, BorderSizePixel = 0, TextTruncate = Enum.TextTruncate.AtEnd })
+	if accent then themeBind(b, "BackgroundColor3", "accent") end
+	corner(b, 10)
+	stroke(b, 0.84)
+	hoverable(b)
+	b.Activated:Connect(function() click(); fn(b) end)
+	return b
+end
+
+local function glass(parent, w, h, radius)
+	local holder = box(parent, 0, 0, w, h)
+	for i, t in { 0.9, 0.94, 0.97 } do
+		local s = box(holder, 0, i * 2, w, h)
+		corner(s, radius)
+		stroke(s, t, i * 5, Color3.new(0, 0, 0))
+	end
+	local surface = box(holder, 0, 0, w, h, { Active = true, ClipsDescendants = false })
+	themeBind(surface, "BackgroundColor3", "tint")
+	corner(surface, radius)
+	local rim = stroke(surface, 0.25, 1.4)
+	local rimGrad = new("UIGradient", { Rotation = 65, Parent = rim, Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(0.3, 0.8), NumberSequenceKeypoint.new(0.7, 0.92), NumberSequenceKeypoint.new(1, 0.15) }) })
+	table.insert(rims, rimGrad)
+	local inner = box(surface, 2, 2, w - 4, h - 4, { ZIndex = 0 })
+	corner(inner, radius - 2)
+	new("UIGradient", { Rotation = 90, Parent = stroke(inner, 0.55, 2), Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(0.2, 1), NumberSequenceKeypoint.new(0.85, 1), NumberSequenceKeypoint.new(1, 0.5) }) })
+	local sheen = box(surface, 0, 0, w, h, { BackgroundColor3 = WHITE, ZIndex = 0 })
+	corner(sheen, radius)
+	local grad = new("UIGradient", { Rotation = 72, Parent = sheen })
+	local shine = box(surface, 0, 0, w, h, { BackgroundColor3 = WHITE, BackgroundTransparency = 0, ZIndex = 0 })
+	corner(shine, radius)
+	local glare = new("UIGradient", { Rotation = 18, Parent = shine, Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.3, 1), NumberSequenceKeypoint.new(0.5, 0.9),
+		NumberSequenceKeypoint.new(0.7, 1), NumberSequenceKeypoint.new(1, 1) }) })
+	local entry = { surface = surface, grad = grad, glare = glare }
+	table.insert(glassParts, entry)
+	surface.Destroying:Connect(function()
+		local i = table.find(glassParts, entry)
+		if i then table.remove(glassParts, i) end
+		local j = table.find(rims, rimGrad)
+		if j then table.remove(rims, j) end
+	end)
+
+	new("UIGradient", { Rotation = 90, Parent = stroke(box(surface, 1, 1, w - 2, h - 2, { ZIndex = 0 }), 0.35, 1), Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(0.3, 1), NumberSequenceKeypoint.new(0.9, 1), NumberSequenceKeypoint.new(1, 0.6) }) })
+	for _, c in surface:GetChildren() do
+		if c:IsA("Frame") and not c:FindFirstChildOfClass("UICorner") then corner(c, radius - 1) end
+	end
+	return holder, surface
+end
+
+local function scroller(parent, x, y, w, h, gap)
+	local s = new("ScrollingFrame", { Parent = parent, Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(w, h),
+		BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 3, ScrollBarImageTransparency = 0.5,
+		CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y })
+	new("UIListLayout", { Padding = UDim.new(0, gap or 6), SortOrder = Enum.SortOrder.LayoutOrder, Parent = s })
+	new("UIPadding", { PaddingTop = UDim.new(0, 2), PaddingLeft = UDim.new(0, 2), PaddingRight = UDim.new(0, 8), Parent = s })
+	return s
+end
+local function clearList(s)
+	for _, c in s:GetChildren() do
+		if c:IsA("GuiObject") then c:Destroy() end
+	end
+end
+
+local dragging
+local function slider(parent, x, y, w, min, max, value, fn)
+	local hit = new("TextButton", { Parent = parent, Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(w, 20), Text = "", BackgroundTransparency = 1 })
+	local track = box(hit, 0, 7, w, 6, { BackgroundColor3 = WHITE, BackgroundTransparency = 0.85 })
+	corner(track, 3)
+	local fill = box(track, 0, 0, 0, 6, { BackgroundTransparency = 0 })
+	themeBind(fill, "BackgroundColor3", "accent")
+	corner(fill, 3)
+	local knob = box(track, 0, 3, 14, 14, { AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = WHITE, BackgroundTransparency = 0 })
 	corner(knob, 7)
 	local function set(alpha)
 		alpha = math.clamp(alpha, 0, 1)
@@ -893,876 +1117,876 @@ end
 -- CommandHub add-ons, all in one.
 -- PASTE ALL OF THIS directly ABOVE the "-------- Player" line (before "local pp = pages.Player").
 do
-	local firstNew = #order + 1
-	local completions
+local firstNew = #order + 1
+local completions
 
-	---------------------------------------------------------------- Extra commands
-	do
-		local lastPosition
-		local plainTeleport = teleport
-		teleport = function(position)
-			local _, _, root = parts()
-			lastPosition = root.Position
-			plainTeleport(position)
-		end
-		register("Teleport", "back", "", "Return to where you teleported from", function()
-			if not lastPosition then error("You haven't teleported yet.", 0) end
-			teleport(lastPosition)
-			return "Went back"
-		end)
-		register("Teleport", "points", "", "List saved points", function()
-			local names = {}
-			for name in waypoints do table.insert(names, name) end
-			return #names > 0 and table.concat(names, ", ") or "No saved points"
-		end)
-		register("Teleport", "delpoint", "<name>", "Delete a saved point", function(a)
-			local name = (a[1] or ""):lower()
-			if not waypoints[name] then error("No saved point with that name.", 0) end
-			waypoints[name] = nil
-			return "Deleted " .. name
-		end)
-
-		local clickConn
-		local function stopClick()
-			if clickConn then clickConn:Disconnect(); clickConn = nil end
-		end
-		toggle("Teleport", "clicktp", "", "Ctrl + click to teleport", function() return clickConn ~= nil end, function()
-			stopClick()
-			local mouse = player:GetMouse()
-			clickConn = UIS.InputBegan:Connect(function(i, processed)
-				if processed or i.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
-				if UIS:IsKeyDown(Enum.KeyCode.LeftControl) and mouse.Target then
-					pcall(teleport, mouse.Hit.Position + Vector3.new(0, 3, 0))
-				end
-			end)
-		end, stopClick)
-
-		local sprint, normalSpeed = {}, nil
-		local function setRunning(speed)
-			local ok, _, hum = pcall(parts)
-			if not ok then return end
-			if speed then
-				normalSpeed = normalSpeed or hum.WalkSpeed
-				hum.WalkSpeed = speed
-			elseif normalSpeed then
-				hum.WalkSpeed, normalSpeed = normalSpeed, nil
-			end
-		end
-		local function stopSprint()
-			setRunning(nil)
-			for _, c in sprint do c:Disconnect() end
-			table.clear(sprint)
-		end
-		toggle("Movement", "sprint", "[speed]", "Hold Left Shift to run", function() return #sprint > 0 end, function(a)
-			local speed = num(a[1], 1, 500, 32)
-			stopSprint()
-			table.insert(sprint, UIS.InputBegan:Connect(function(i, processed)
-				if not processed and i.KeyCode == Enum.KeyCode.LeftShift then setRunning(speed) end
-			end))
-			table.insert(sprint, UIS.InputEnded:Connect(function(i)
-				if i.KeyCode == Enum.KeyCode.LeftShift then setRunning(nil) end
-			end))
-			table.insert(sprint, player.CharacterAdded:Connect(function() normalSpeed = nil end))
-		end, stopSprint)
-
-		local spinner
-		local function stopSpin()
-			if spinner then spinner:Destroy(); spinner = nil end
-		end
-		toggle("Fun", "spin", "[speed]", "Spin your character", function() return spinner ~= nil and spinner.Parent ~= nil end, function(a)
-			local speed = num(a[1], 1, 50, 10)
-			local _, _, root = parts()
-			stopSpin()
-			spinner = new("BodyAngularVelocity", { AngularVelocity = Vector3.new(0, speed, 0), MaxTorque = Vector3.new(0, 1e7, 0), Parent = root })
-		end, stopSpin)
-
-		register("World", "day", "", "Set noon for you", function() backupLight(); Lighting.ClockTime = 12; return "Daytime" end)
-		register("World", "night", "", "Set midnight for you", function() backupLight(); Lighting.ClockTime = 0; return "Night" end)
-		register("Utility", "rejoin", "", "Rejoin this game", function()
-			game:GetService("TeleportService"):Teleport(game.PlaceId, player)
-			return "Rejoining"
-		end)
-
-		local plainCleanup = extra.cleanup
-		function extra.cleanup()
-			stopClick(); stopSprint(); stopSpin()
-			plainCleanup()
-		end
-		gui.Destroying:Connect(function() stopClick(); stopSprint(); stopSpin() end)
+---------------------------------------------------------------- Extra commands
+do
+	local lastPosition
+	local plainTeleport = teleport
+	teleport = function(position)
+		local _, _, root = parts()
+		lastPosition = root.Position
+		plainTeleport(position)
 	end
+	register("Teleport", "back", "", "Return to where you teleported from", function()
+		if not lastPosition then error("You haven't teleported yet.", 0) end
+		teleport(lastPosition)
+		return "Went back"
+	end)
+	register("Teleport", "points", "", "List saved points", function()
+		local names = {}
+		for name in waypoints do table.insert(names, name) end
+		return #names > 0 and table.concat(names, ", ") or "No saved points"
+	end)
+	register("Teleport", "delpoint", "<name>", "Delete a saved point", function(a)
+		local name = (a[1] or ""):lower()
+		if not waypoints[name] then error("No saved point with that name.", 0) end
+		waypoints[name] = nil
+		return "Deleted " .. name
+	end)
 
-	---------------------------------------------------------------- Glossy floor
-	do
-		local saved, added, bloom = {}, nil, nil
-		local oldSpecular, oldDiffuse
-
-		local function stopShine()
-			if added then added:Disconnect(); added = nil end
-			if bloom then bloom:Destroy(); bloom = nil end
-			for part, old in saved do
-				part.Material, part.Reflectance = old[1], old[2]
-			end
-			table.clear(saved)
-			if oldSpecular then
-				Lighting.EnvironmentSpecularScale, Lighting.EnvironmentDiffuseScale = oldSpecular, oldDiffuse
-				oldSpecular = nil
-			end
-		end
-
-		-- A floor here means a wide part lying flat
-		local function isFloor(p)
-			return p:IsA("BasePart") and not p:IsA("Terrain") and p.Transparency < 0.5
-				and p.Size.X >= 12 and p.Size.Z >= 12 and p.CFrame.UpVector.Y > 0.95
-		end
-
-		toggle("World", "shine", "[0-1]", "Glossy mirror-like floors", function() return added ~= nil end, function(a)
-			local amount = num(a[1], 0, 1, 0.35)
-			stopShine()
-			local function polish(p)
-				if not isFloor(p) then return end
-				saved[p] = { p.Material, p.Reflectance }
-				p.Material, p.Reflectance = Enum.Material.SmoothPlastic, amount
-			end
-			for _, d in workspace:GetDescendants() do polish(d) end
-			added = workspace.DescendantAdded:Connect(polish)
-			oldSpecular, oldDiffuse = Lighting.EnvironmentSpecularScale, Lighting.EnvironmentDiffuseScale
-			Lighting.EnvironmentSpecularScale, Lighting.EnvironmentDiffuseScale = 1, 1
-			bloom = new("BloomEffect", { Intensity = 0.3, Size = 20, Threshold = 1.6, Parent = Lighting })
-		end, stopShine)
-
-		local plainCleanup = extra.cleanup
-		function extra.cleanup()
-			stopShine()
-			plainCleanup()
-		end
-		gui.Destroying:Connect(stopShine)
+	local clickConn
+	local function stopClick()
+		if clickConn then clickConn:Disconnect(); clickConn = nil end
 	end
-
-	---------------------------------------------------------------- Max FPS
-	do
-		local hidden, added = {}, nil
-		local function hide(d)
-			if not d:IsA("Texture") and not d:IsA("Decal") then return end
-			local model = d:FindFirstAncestorOfClass("Model")
-			if model and model:FindFirstChildOfClass("Humanoid") then return end
-			hidden[d] = hidden[d] or d.Transparency
-			d.Transparency = 1
-		end
-		local function stop()
-			if added then added:Disconnect(); added = nil end
-			for d, t in hidden do d.Transparency = t end
-			table.clear(hidden)
-			perf.set(false)
-		end
-		toggle("Utility", "maxfps", "", "Strongest FPS boost", function() return added ~= nil end, function()
-			if added then return end
-			perf.set(true)
-			for _, d in workspace:GetDescendants() do hide(d) end
-			added = workspace.DescendantAdded:Connect(hide)
-		end, stop)
-		local plainCleanup = extra.cleanup
-		function extra.cleanup()
-			if added then stop() end
-			plainCleanup()
-		end
-		gui.Destroying:Connect(function() if added then stop() end end)
-	end
-
-	---------------------------------------------------------------- Command pack
-	do
-		local function walkSpeed(v) local _, h = parts(); h.WalkSpeed = v end
-		local function jumpPower(v) local _, h = parts(); h.UseJumpPower = true; h.JumpPower = v end
-		local function gravity(v) workspace.Gravity = v end
-		local function fov(v) cam.FieldOfView = v end
-		local function zoom(v) player.CameraMinZoomDistance = 0.5; player.CameraMaxZoomDistance = v; player.CameraMinZoomDistance = v end
-		local function clock(v) backupLight(); Lighting.ClockTime = v end
-		local function fog(v) backupLight(); Lighting.FogEnd = v end
-		local function bright(v) backupLight(); Lighting.Brightness = v end
-		local function emote(v) local _, h = parts(); h:PlayEmote(v) end
-		local function presets(category, what, apply, list)
-			for _, p in list do
-				local name, value = p[1], p[2]
-				register(category, name, "", what .. " " .. tostring(value), function() apply(value); return what .. " " .. tostring(value) end)
+	toggle("Teleport", "clicktp", "", "Ctrl + click to teleport", function() return clickConn ~= nil end, function()
+		stopClick()
+		local mouse = player:GetMouse()
+		clickConn = UIS.InputBegan:Connect(function(i, processed)
+			if processed or i.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
+			if UIS:IsKeyDown(Enum.KeyCode.LeftControl) and mouse.Target then
+				pcall(teleport, mouse.Hit.Position + Vector3.new(0, 3, 0))
 			end
-		end
-		presets("Movement", "Speed", walkSpeed, { { "slow", 8 }, { "normal", 16 }, { "fast", 32 }, { "faster", 60 }, { "turbo", 100 }, { "sonic", 200 } })
-		presets("Movement", "Jump", jumpPower, { { "lowjump", 25 }, { "normaljump", 50 }, { "highjump", 100 }, { "superjump", 150 }, { "megajump", 250 } })
-		presets("Movement", "Gravity", gravity, { { "moon", 32 }, { "floaty", 60 }, { "mars", 74 }, { "earth", 196 }, { "heavy", 350 } })
-		presets("Camera", "FOV", fov, { { "fov50", 50 }, { "fov60", 60 }, { "fov70", 70 }, { "fov80", 80 }, { "fov90", 90 }, { "fov100", 100 }, { "fov110", 110 } })
-		presets("Camera", "Zoom", zoom, { { "closecam", 8 }, { "midcam", 20 }, { "farcam", 60 }, { "hugecam", 150 } })
-		presets("World", "Time", clock, { { "dawn", 5 }, { "sunrise", 6 }, { "morning", 9 }, { "afternoon", 15 }, { "sunset", 17.8 }, { "dusk", 18.5 }, { "evening", 20 } })
-		presets("World", "Fog distance", fog, { { "lightfog", 1000 }, { "thickfog", 200 }, { "heavyfog", 80 } })
-		presets("World", "Brightness", bright, { { "dim", 0.5 }, { "bright", 3 }, { "verybright", 5 } })
-		presets("Fun", "Emote", emote, { { "dance2", "dance2" }, { "dance3", "dance3" }, { "point", "point" }, { "laugh", "laugh" } })
-
-		-- Screen filters (only you see them)
-		local filter
-		local function clearFilter() if filter then filter:Destroy(); filter = nil end end
-		for _, f in { { "warm", 255, 225, 195 }, { "cool", 200, 220, 255 }, { "redfilter", 255, 160, 160 }, { "greenfilter", 170, 255, 170 },
-			{ "bluefilter", 160, 180, 255 }, { "purplefilter", 215, 170, 255 }, { "pinkfilter", 255, 190, 225 }, { "gold", 255, 220, 130 },
-			{ "sepia", 255, 220, 175, -0.8 }, { "noir", 255, 255, 255, -1, 0.25 }, { "vivid", 255, 255, 255, 0.5 }, { "faded", 255, 255, 255, -0.4 },
-			{ "contrast", 255, 255, 255, 0, 0.3 }, { "soft", 255, 245, 240, -0.1, -0.1 }, { "neon", 255, 255, 255, 1, 0.2 }, { "icy", 190, 240, 255, -0.3 },
-			{ "toxic", 190, 255, 120, 0.3 }, { "candy", 255, 200, 240, 0.4 }, { "ocean", 150, 220, 235 }, { "forest", 195, 235, 170 } } do
-			register("World", f[1], "", "Screen filter", function()
-				clearFilter()
-				filter = new("ColorCorrectionEffect", { TintColor = Color3.fromRGB(f[2], f[3], f[4]), Saturation = f[5] or 0, Contrast = f[6] or 0, Parent = Lighting })
-				return f[1] .. " filter"
-			end)
-		end
-		register("World", "nofilter", "", "Remove the filter", function() clearFilter(); return "Filter removed" end)
-
-		local effects = {}
-		local function clearEffects()
-			for _, e in effects do e:Destroy() end
-			table.clear(effects)
-		end
-		for _, e in { { "glow", "BloomEffect", { Intensity = 0.5 } }, { "bigglow", "BloomEffect", { Intensity = 1.2, Size = 40 } },
-			{ "sunrays", "SunRaysEffect", { Intensity = 0.2 } }, { "blurry", "BlurEffect", { Size = 8 } },
-			{ "cinema", "DepthOfFieldEffect", { FocusDistance = 25, InFocusRadius = 20, FarIntensity = 0.6 } } } do
-			register("World", e[1], "", "Screen effect", function()
-				if effects[e[1]] then effects[e[1]]:Destroy() end
-				effects[e[1]] = new(e[2], e[3])
-				effects[e[1]].Parent = Lighting
-				return e[1] .. " on"
-			end)
-		end
-		register("World", "noeffects", "", "Remove screen effects", function() clearEffects(); return "Effects removed" end)
-
-		-- Cosmetics on your own character
-		local cosmetics = {}
-		local function off(name) if cosmetics[name] then cosmetics[name]:Destroy(); cosmetics[name] = nil end end
-		for _, c in { { "sparkles", "Sparkles" }, { "fire", "Fire" }, { "smoke", "Smoke" }, { "lamp", "PointLight" }, { "shield", "ForceField" } } do
-			local name, class = c[1], c[2]
-			toggle("Character", name, "", class .. " on your character",
-				function() return cosmetics[name] ~= nil and cosmetics[name].Parent ~= nil end,
-				function()
-					off(name)
-					local model, _, root = parts()
-					cosmetics[name] = new(class, { Parent = class == "ForceField" and model or root })
-				end, function() off(name) end)
-		end
-
-		local painted = {}
-		local function unpaint()
-			for p, color in painted do p.Color = color end
-			table.clear(painted)
-		end
-		for _, c in { { "red", 255, 60, 60 }, { "orange", 255, 150, 40 }, { "yellow", 255, 220, 40 }, { "green", 60, 200, 90 }, { "cyan", 60, 210, 230 },
-			{ "blue", 40, 120, 255 }, { "purple", 160, 80, 240 }, { "pink", 255, 100, 180 }, { "white", 245, 245, 245 }, { "black", 20, 20, 20 } } do
-			register("Character", "paint" .. c[1], "", "Paint your body " .. c[1], function()
-				local model = parts()
-				for _, p in model:GetDescendants() do
-					if p:IsA("BasePart") then
-						painted[p] = painted[p] or p.Color
-						p.Color = Color3.fromRGB(c[2], c[3], c[4])
-					end
-				end
-				return "Painted " .. c[1]
-			end)
-		end
-		register("Character", "unpaint", "", "Restore body colors", function() unpaint(); return "Colors restored" end)
-
-		local function clearAll()
-			clearFilter(); clearEffects(); unpaint()
-			for name in cosmetics do off(name) end
-		end
-		local plainCleanup = extra.cleanup
-		function extra.cleanup()
-			clearAll()
-			plainCleanup()
-		end
-		gui.Destroying:Connect(clearAll)
-	end
-
-	---------------------------------------------------------------- Themes, shader and Cmdr mode
-	do
-		for _, t in { { "Midnight", 18, 22, 48, 140, 170, 255 }, { "Ocean", 12, 70, 95, 90, 220, 235 }, { "Rose", 110, 50, 75, 255, 150, 190 },
-			{ "Emerald", 16, 75, 55, 90, 235, 160 }, { "Crimson", 90, 15, 25, 255, 95, 95 }, { "Violet", 55, 30, 100, 190, 140, 255 },
-			{ "Sunset", 120, 55, 35, 255, 170, 90 }, { "Gold", 75, 60, 20, 255, 210, 90 },
-			{ "Clear Glass", 235, 240, 250, 255, 255, 255 }, { "Aqua", 120, 200, 225, 190, 245, 255 }, { "Lavender", 170, 155, 220, 225, 210, 255 },
-			{ "Mint", 140, 210, 185, 200, 255, 230 }, { "Peach", 230, 170, 145, 255, 215, 195 }, { "Sky", 135, 180, 235, 200, 225, 255 } } do
-			THEMES[t[1]] = { tint = Color3.fromRGB(t[2], t[3], t[4]), accent = Color3.fromRGB(t[5], t[6], t[7]) }
-		end
-		register("Utility", "theme", "<name>", "Switch theme", function(a)
-			for name in THEMES do
-				if name:lower() == table.concat(a, " "):lower() then
-					settings.theme, settings.accent, settings.tint = name, nil, nil
-					applyTheme()
-					return "Theme " .. name
-				end
-			end
-			error("No theme with that name.", 0)
 		end)
+	end, stopClick)
 
-		-- Glossy shader: every part shines, floors the most
-		local saved, made, added = {}, {}, nil
-		local oldSpecular, oldDiffuse
-		local function polish(p)
-			if not p:IsA("BasePart") or p:IsA("Terrain") or p.Transparency >= 0.5 then return end
-			local model = p:FindFirstAncestorOfClass("Model")
-			if model and model:FindFirstChildOfClass("Humanoid") then return end
-			local floor = p.Size.X >= 12 and p.Size.Z >= 12 and p.CFrame.UpVector.Y > 0.95
-			saved[p] = saved[p] or { p.Material, p.Reflectance }
-			p.Material, p.Reflectance = Enum.Material.SmoothPlastic, floor and 0.45 or 0.15
+	local sprint, normalSpeed = {}, nil
+	local function setRunning(speed)
+		local ok, _, hum = pcall(parts)
+		if not ok then return end
+		if speed then
+			normalSpeed = normalSpeed or hum.WalkSpeed
+			hum.WalkSpeed = speed
+		elseif normalSpeed then
+			hum.WalkSpeed, normalSpeed = normalSpeed, nil
 		end
-		local function stopShader()
-			if not added then return end
-			added:Disconnect(); added = nil
-			for p, old in saved do p.Material, p.Reflectance = old[1], old[2] end
-			table.clear(saved)
-			for _, e in made do e:Destroy() end
-			table.clear(made)
+	end
+	local function stopSprint()
+		setRunning(nil)
+		for _, c in sprint do c:Disconnect() end
+		table.clear(sprint)
+	end
+	toggle("Movement", "sprint", "[speed]", "Hold Left Shift to run", function() return #sprint > 0 end, function(a)
+		local speed = num(a[1], 1, 500, 32)
+		stopSprint()
+		table.insert(sprint, UIS.InputBegan:Connect(function(i, processed)
+			if not processed and i.KeyCode == Enum.KeyCode.LeftShift then setRunning(speed) end
+		end))
+		table.insert(sprint, UIS.InputEnded:Connect(function(i)
+			if i.KeyCode == Enum.KeyCode.LeftShift then setRunning(nil) end
+		end))
+		table.insert(sprint, player.CharacterAdded:Connect(function() normalSpeed = nil end))
+	end, stopSprint)
+
+	local spinner
+	local function stopSpin()
+		if spinner then spinner:Destroy(); spinner = nil end
+	end
+	toggle("Fun", "spin", "[speed]", "Spin your character", function() return spinner ~= nil and spinner.Parent ~= nil end, function(a)
+		local speed = num(a[1], 1, 50, 10)
+		local _, _, root = parts()
+		stopSpin()
+		spinner = new("BodyAngularVelocity", { AngularVelocity = Vector3.new(0, speed, 0), MaxTorque = Vector3.new(0, 1e7, 0), Parent = root })
+	end, stopSpin)
+
+	register("World", "day", "", "Set noon for you", function() backupLight(); Lighting.ClockTime = 12; return "Daytime" end)
+	register("World", "night", "", "Set midnight for you", function() backupLight(); Lighting.ClockTime = 0; return "Night" end)
+	register("Utility", "rejoin", "", "Rejoin this game", function()
+		game:GetService("TeleportService"):Teleport(game.PlaceId, player)
+		return "Rejoining"
+	end)
+
+	local plainCleanup = extra.cleanup
+	function extra.cleanup()
+		stopClick(); stopSprint(); stopSpin()
+		plainCleanup()
+	end
+	gui.Destroying:Connect(function() stopClick(); stopSprint(); stopSpin() end)
+end
+
+---------------------------------------------------------------- Glossy floor
+do
+	local saved, added, bloom = {}, nil, nil
+	local oldSpecular, oldDiffuse
+
+	local function stopShine()
+		if added then added:Disconnect(); added = nil end
+		if bloom then bloom:Destroy(); bloom = nil end
+		for part, old in saved do
+			part.Material, part.Reflectance = old[1], old[2]
+		end
+		table.clear(saved)
+		if oldSpecular then
 			Lighting.EnvironmentSpecularScale, Lighting.EnvironmentDiffuseScale = oldSpecular, oldDiffuse
-		end
-		toggle("World", "shader", "", "Glossy look on everything", function() return added ~= nil end, function()
-			if added then return end
-			if toggles.shine.isOn() then toggles.shine.stop() end
-			oldSpecular, oldDiffuse = Lighting.EnvironmentSpecularScale, Lighting.EnvironmentDiffuseScale
-			Lighting.EnvironmentSpecularScale, Lighting.EnvironmentDiffuseScale = 1, 1
-			for _, d in workspace:GetDescendants() do polish(d) end
-			added = workspace.DescendantAdded:Connect(polish)
-			table.insert(made, new("BloomEffect", { Intensity = 0.4, Size = 24, Threshold = 1.5, Parent = Lighting }))
-			table.insert(made, new("SunRaysEffect", { Intensity = 0.12, Parent = Lighting }))
-			table.insert(made, new("ColorCorrectionEffect", { Contrast = 0.1, Saturation = 0.15, Parent = Lighting }))
-		end, stopShader)
-
-		-- Cmdr mode: just a command bar at the top
-		local bar = new("ScreenGui", { Name = "CommandHubCmdr", ResetOnSpawn = false, DisplayOrder = 60, Enabled = false, Parent = playerGui })
-		local back = new("Frame", { AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 12), Size = UDim2.new(0.6, 0, 0, 92),
-			BackgroundColor3 = Color3.fromRGB(14, 14, 16), BackgroundTransparency = 0.15, Parent = bar })
-		corner(back, 12)
-		stroke(back, 0.7)
-		local input = new("TextBox", { Parent = back, Position = UDim2.fromOffset(12, 4), Size = UDim2.new(1, -24, 0, 36), BackgroundTransparency = 1,
-			Text = "", PlaceholderText = "Jeffy Cmdr: type a command, or 'panel' to go back", PlaceholderColor3 = MUTED, TextColor3 = WHITE,
-			TextSize = 17, Font = Enum.Font.Code, TextXAlignment = Enum.TextXAlignment.Left, ClearTextOnFocus = false })
-		local hint = label(back, "", 12, 40, 0, 20, 13, MUTED, Enum.Font.Code)
-		hint.Size = UDim2.new(1, -24, 0, 20)
-		local output = label(back, "", 12, 64, 0, 20, 14, WHITE, Enum.Font.Code)
-		output.Size = UDim2.new(1, -24, 0, 20)
-		local function setMode(cmdr)
-			bar.Enabled, gui.Enabled = cmdr, not cmdr
-			blur.Size = (cmdr or perf.on or not overlayShown()) and 0 or settings.blur
-			if cmdr then task.defer(function() input:CaptureFocus() end) end
-		end
-		register("Utility", "cmdr", "", "Command bar mode (or press ;)", function() setMode(true); return "Cmdr mode" end)
-		register("Utility", "panel", "", "Back to panel mode", function() setMode(false); return "Panel mode" end)
-		input:GetPropertyChangedSignal("Text"):Connect(function()
-			local word = input.Text:lower():match("^%s*(%S*)")
-			local names = {}
-			for _, c in order do
-				if word ~= "" and #names < 6 and c.name:sub(1, #word) == word then table.insert(names, (c.name .. " " .. c.args)) end
-			end
-			local found = completions and completions(input.Text) or {}
-			if found[1] then
-				names = {}
-				for i = 1, math.min(#found, 6) do names[i] = found[i].name end
-			end
-			hint.Text = table.concat(names, "   ")
-			if input.Text:find("\t") then
-				local clean = input.Text:gsub("\t", "")
-				local first = completions(clean)[1]
-				input.Text = first and first.line or clean
-				task.defer(function() input.CursorPosition = #input.Text + 1 end)
-			end
-		end)
-		input.FocusLost:Connect(function(enter)
-			if not enter then return end
-			local line = input.Text
-			input.Text = ""
-			execute(line)
-			local newest
-			for _, l in logList:GetChildren() do
-				if l:IsA("TextLabel") and (not newest or l.LayoutOrder > newest.LayoutOrder) then newest = l end
-			end
-			output.Text = newest and newest.Text or ""
-			if bar.Enabled then task.defer(function() input:CaptureFocus() end) end
-		end)
-		connect(UIS.InputBegan, function(i, processed)
-			if not processed and i.KeyCode == Enum.KeyCode.Semicolon then setMode(not bar.Enabled) end
-		end)
-		local plainCleanup = extra.cleanup
-		function extra.cleanup()
-			stopShader()
-			plainCleanup()
-		end
-		gui.Destroying:Connect(function() stopShader(); bar:Destroy() end)
-	end
-
-	---------------------------------------------------------------- Moderation and troll commands
-	do
-		local function add(category, name, server, desc)
-			register(category, name, server == "unban" and "<userid>" or "<player|all>", desc, function(a)
-				local remote = game:GetService("ReplicatedStorage"):FindFirstChild("CommandHubAdmin")
-				if not remote then error("Add CommandHubAdmin.server.lua to ServerScriptService.", 0) end
-				if not a[1] then error("Type a player name or all, like: " .. name .. " all", 0) end
-				return remote:InvokeServer(server, a[1])
-			end)
-		end
-		for _, c in { { "kick" }, { "ban" }, { "unban" }, { "mute" }, { "unmute" }, { "bring" }, { "pfreeze", "freeze" }, { "punfreeze", "unfreeze" }, { "prespawn", "respawn" } } do
-			add("Moderation", c[1], c[2] or c[1], "Moderate a player")
-		end
-		for _, c in { { "kill" }, { "fling" }, { "launch" }, { "trip" }, { "twirl" }, { "explode" }, { "giant" }, { "tiny" },
-			{ "psit", "sit" }, { "pslow", "slow" }, { "pfast", "fast" }, { "pnormal", "normal" } } do
-			add("Troll", c[1], c[2] or c[1], "Troll a player")
+			oldSpecular = nil
 		end
 	end
 
-	---------------------------------------------------------------- Admins and nametags
-	do
-		local function add(name, args, desc, needs)
-			register("Admin", name, args, desc, function(a)
-				local remote = game:GetService("ReplicatedStorage"):FindFirstChild("CommandHubAdmin")
-				if not remote then error("Add CommandHubAdmin.server.lua to ServerScriptService.", 0) end
-				if #a < needs then error("Use: " .. name .. " " .. args, 0) end
-				return remote:InvokeServer(name, a[1] or "", table.concat(a, " ", 2))
-			end)
-		end
-		add("addadmin", "<username>", "Give someone admin", 1)
-		add("removeadmin", "<username>", "Take admin away", 1)
-		add("admins", "", "List the admins", 0)
-		add("addmod", "<username>", "Give someone moderator", 1)
-		add("removemod", "<username>", "Take moderator away", 1)
-		add("nametags", "<on|off>", "Show nametags", 1)
-		add("tag", "<player> <text>", "Set a nametag title", 2)
-		add("untag", "<player>", "Reset a nametag title", 1)
+	-- A floor here means a wide part lying flat
+	local function isFloor(p)
+		return p:IsA("BasePart") and not p:IsA("Terrain") and p.Transparency < 0.5
+			and p.Size.X >= 12 and p.Size.Z >= 12 and p.CFrame.UpVector.Y > 0.95
 	end
 
-	---------------------------------------------------------------- Roles tab
-	do
-		local page = pages.Roles
-		local COLORS = { { 255, 255, 255 }, { 255, 80, 80 }, { 255, 160, 50 }, { 255, 215, 70 }, { 80, 220, 120 }, { 80, 190, 255 }, { 165, 120, 255 }, { 255, 120, 190 } }
-		local selected, color, data = nil, COLORS[1], { roles = {}, members = {} }
-		local left, right = card(page, 0, 0, 312, 398), card(page, 322, 0, 330, 398)
-		label(left, "1. Pick or create a role", 14, 8, 200, 22, 16, WHITE, Enum.Font.BuilderSansBold)
-		local roleList = scroller(left, 8, 34, 296, 170, 4)
-		local input = new("TextBox", { Parent = card(left, 10, 210, 292, 32), Position = UDim2.fromOffset(10, 0), Size = UDim2.fromOffset(272, 32),
-			BackgroundTransparency = 1, Text = "", PlaceholderText = "Role name", PlaceholderColor3 = MUTED, TextColor3 = WHITE,
-			TextSize = 14, Font = Enum.Font.BuilderSans, TextXAlignment = Enum.TextXAlignment.Left, ClearTextOnFocus = false })
-		label(right, "2. Give it to a player", 14, 8, 300, 22, 16, WHITE, Enum.Font.BuilderSansBold)
-		local picked = label(right, "", 14, 32, 302, 18, 13, MUTED)
-		local playerList = scroller(right, 8, 54, 314, 336, 4)
-		local render
+	toggle("World", "shine", "[0-1]", "Glossy mirror-like floors", function() return added ~= nil end, function(a)
+		local amount = num(a[1], 0, 1, 0.35)
+		stopShine()
+		local function polish(p)
+			if not isFloor(p) then return end
+			saved[p] = { p.Material, p.Reflectance }
+			p.Material, p.Reflectance = Enum.Material.SmoothPlastic, amount
+		end
+		for _, d in workspace:GetDescendants() do polish(d) end
+		added = workspace.DescendantAdded:Connect(polish)
+		oldSpecular, oldDiffuse = Lighting.EnvironmentSpecularScale, Lighting.EnvironmentDiffuseScale
+		Lighting.EnvironmentSpecularScale, Lighting.EnvironmentDiffuseScale = 1, 1
+		bloom = new("BloomEffect", { Intensity = 0.3, Size = 20, Threshold = 1.6, Parent = Lighting })
+	end, stopShine)
 
-		local function send(action, info)
-			local remote = game:GetService("ReplicatedStorage"):FindFirstChild("CommandHubAdmin")
-			if not remote then notify("Add the admin server script first."); return end
-			local result, message = remote:InvokeServer("roles", action, info)
-			if type(result) == "table" then data = result
-			else
-				if message then notify(message) end
-				if action ~= "get" then
-					local fresh = remote:InvokeServer("roles", "get")
-					if type(fresh) == "table" then data = fresh end
+	local plainCleanup = extra.cleanup
+	function extra.cleanup()
+		stopShine()
+		plainCleanup()
+	end
+	gui.Destroying:Connect(stopShine)
+end
+
+---------------------------------------------------------------- Max FPS
+do
+	local hidden, added = {}, nil
+	local function hide(d)
+		if not d:IsA("Texture") and not d:IsA("Decal") then return end
+		local model = d:FindFirstAncestorOfClass("Model")
+		if model and model:FindFirstChildOfClass("Humanoid") then return end
+		hidden[d] = hidden[d] or d.Transparency
+		d.Transparency = 1
+	end
+	local function stop()
+		if added then added:Disconnect(); added = nil end
+		for d, t in hidden do d.Transparency = t end
+		table.clear(hidden)
+		perf.set(false)
+	end
+	toggle("Utility", "maxfps", "", "Strongest FPS boost", function() return added ~= nil end, function()
+		if added then return end
+		perf.set(true)
+		for _, d in workspace:GetDescendants() do hide(d) end
+		added = workspace.DescendantAdded:Connect(hide)
+	end, stop)
+	local plainCleanup = extra.cleanup
+	function extra.cleanup()
+		if added then stop() end
+		plainCleanup()
+	end
+	gui.Destroying:Connect(function() if added then stop() end end)
+end
+
+---------------------------------------------------------------- Command pack
+do
+	local function walkSpeed(v) local _, h = parts(); h.WalkSpeed = v end
+	local function jumpPower(v) local _, h = parts(); h.UseJumpPower = true; h.JumpPower = v end
+	local function gravity(v) workspace.Gravity = v end
+	local function fov(v) cam.FieldOfView = v end
+	local function zoom(v) player.CameraMinZoomDistance = 0.5; player.CameraMaxZoomDistance = v; player.CameraMinZoomDistance = v end
+	local function clock(v) backupLight(); Lighting.ClockTime = v end
+	local function fog(v) backupLight(); Lighting.FogEnd = v end
+	local function bright(v) backupLight(); Lighting.Brightness = v end
+	local function emote(v) local _, h = parts(); h:PlayEmote(v) end
+	local function presets(category, what, apply, list)
+		for _, p in list do
+			local name, value = p[1], p[2]
+			register(category, name, "", what .. " " .. tostring(value), function() apply(value); return what .. " " .. tostring(value) end)
+		end
+	end
+	presets("Movement", "Speed", walkSpeed, { { "slow", 8 }, { "normal", 16 }, { "fast", 32 }, { "faster", 60 }, { "turbo", 100 }, { "sonic", 200 } })
+	presets("Movement", "Jump", jumpPower, { { "lowjump", 25 }, { "normaljump", 50 }, { "highjump", 100 }, { "superjump", 150 }, { "megajump", 250 } })
+	presets("Movement", "Gravity", gravity, { { "moon", 32 }, { "floaty", 60 }, { "mars", 74 }, { "earth", 196 }, { "heavy", 350 } })
+	presets("Camera", "FOV", fov, { { "fov50", 50 }, { "fov60", 60 }, { "fov70", 70 }, { "fov80", 80 }, { "fov90", 90 }, { "fov100", 100 }, { "fov110", 110 } })
+	presets("Camera", "Zoom", zoom, { { "closecam", 8 }, { "midcam", 20 }, { "farcam", 60 }, { "hugecam", 150 } })
+	presets("World", "Time", clock, { { "dawn", 5 }, { "sunrise", 6 }, { "morning", 9 }, { "afternoon", 15 }, { "sunset", 17.8 }, { "dusk", 18.5 }, { "evening", 20 } })
+	presets("World", "Fog distance", fog, { { "lightfog", 1000 }, { "thickfog", 200 }, { "heavyfog", 80 } })
+	presets("World", "Brightness", bright, { { "dim", 0.5 }, { "bright", 3 }, { "verybright", 5 } })
+	presets("Fun", "Emote", emote, { { "dance2", "dance2" }, { "dance3", "dance3" }, { "point", "point" }, { "laugh", "laugh" } })
+
+	-- Screen filters (only you see them)
+	local filter
+	local function clearFilter() if filter then filter:Destroy(); filter = nil end end
+	for _, f in { { "warm", 255, 225, 195 }, { "cool", 200, 220, 255 }, { "redfilter", 255, 160, 160 }, { "greenfilter", 170, 255, 170 },
+		{ "bluefilter", 160, 180, 255 }, { "purplefilter", 215, 170, 255 }, { "pinkfilter", 255, 190, 225 }, { "gold", 255, 220, 130 },
+		{ "sepia", 255, 220, 175, -0.8 }, { "noir", 255, 255, 255, -1, 0.25 }, { "vivid", 255, 255, 255, 0.5 }, { "faded", 255, 255, 255, -0.4 },
+		{ "contrast", 255, 255, 255, 0, 0.3 }, { "soft", 255, 245, 240, -0.1, -0.1 }, { "neon", 255, 255, 255, 1, 0.2 }, { "icy", 190, 240, 255, -0.3 },
+		{ "toxic", 190, 255, 120, 0.3 }, { "candy", 255, 200, 240, 0.4 }, { "ocean", 150, 220, 235 }, { "forest", 195, 235, 170 } } do
+		register("World", f[1], "", "Screen filter", function()
+			clearFilter()
+			filter = new("ColorCorrectionEffect", { TintColor = Color3.fromRGB(f[2], f[3], f[4]), Saturation = f[5] or 0, Contrast = f[6] or 0, Parent = Lighting })
+			return f[1] .. " filter"
+		end)
+	end
+	register("World", "nofilter", "", "Remove the filter", function() clearFilter(); return "Filter removed" end)
+
+	local effects = {}
+	local function clearEffects()
+		for _, e in effects do e:Destroy() end
+		table.clear(effects)
+	end
+	for _, e in { { "glow", "BloomEffect", { Intensity = 0.5 } }, { "bigglow", "BloomEffect", { Intensity = 1.2, Size = 40 } },
+		{ "sunrays", "SunRaysEffect", { Intensity = 0.2 } }, { "blurry", "BlurEffect", { Size = 8 } },
+		{ "cinema", "DepthOfFieldEffect", { FocusDistance = 25, InFocusRadius = 20, FarIntensity = 0.6 } } } do
+		register("World", e[1], "", "Screen effect", function()
+			if effects[e[1]] then effects[e[1]]:Destroy() end
+			effects[e[1]] = new(e[2], e[3])
+			effects[e[1]].Parent = Lighting
+			return e[1] .. " on"
+		end)
+	end
+	register("World", "noeffects", "", "Remove screen effects", function() clearEffects(); return "Effects removed" end)
+
+	-- Cosmetics on your own character
+	local cosmetics = {}
+	local function off(name) if cosmetics[name] then cosmetics[name]:Destroy(); cosmetics[name] = nil end end
+	for _, c in { { "sparkles", "Sparkles" }, { "fire", "Fire" }, { "smoke", "Smoke" }, { "lamp", "PointLight" }, { "shield", "ForceField" } } do
+		local name, class = c[1], c[2]
+		toggle("Character", name, "", class .. " on your character",
+			function() return cosmetics[name] ~= nil and cosmetics[name].Parent ~= nil end,
+			function()
+				off(name)
+				local model, _, root = parts()
+				cosmetics[name] = new(class, { Parent = class == "ForceField" and model or root })
+			end, function() off(name) end)
+	end
+
+	local painted = {}
+	local function unpaint()
+		for p, color in painted do p.Color = color end
+		table.clear(painted)
+	end
+	for _, c in { { "red", 255, 60, 60 }, { "orange", 255, 150, 40 }, { "yellow", 255, 220, 40 }, { "green", 60, 200, 90 }, { "cyan", 60, 210, 230 },
+		{ "blue", 40, 120, 255 }, { "purple", 160, 80, 240 }, { "pink", 255, 100, 180 }, { "white", 245, 245, 245 }, { "black", 20, 20, 20 } } do
+		register("Character", "paint" .. c[1], "", "Paint your body " .. c[1], function()
+			local model = parts()
+			for _, p in model:GetDescendants() do
+				if p:IsA("BasePart") then
+					painted[p] = painted[p] or p.Color
+					p.Color = Color3.fromRGB(c[2], c[3], c[4])
 				end
 			end
-			render()
-		end
-
-		function render()
-			clearList(roleList); clearList(playerList)
-			if not (selected and data.roles[selected]) then selected = next(data.roles) end
-			picked.Text = selected and ("Selected role: " .. selected) or "Create a role first"
-			local n = 0
-			for name, role in data.roles do
-				n += 1
-				local b = button(roleList, name .. (role.admin and "  (admin)" or ""), 0, 0, 280, 30, function() selected = name; render() end)
-				b.TextColor3 = Color3.fromRGB(role.color[1], role.color[2], role.color[3])
-				b.BackgroundTransparency = name == selected and 0.6 or 0.9
-			end
-			if n == 0 then label(roleList, "No roles yet. Name one and press Create.", 0, 0, 280, 28, 13, MUTED) end
-			for i, p in Players:GetPlayers() do
-				local r = card(playerList, 0, 0, 298, 44)
-				label(r, p.DisplayName .. (p == player and " (you)" or ""), 10, 4, 150, 18, 14)
-				label(r, data.members[tostring(p.UserId)] or "No role", 10, 23, 150, 16, 12, MUTED)
-				button(r, "Give", 166, 7, 60, 30, function()
-					if not selected then notify("Create a role first."); return end
-					send("give", { role = selected, id = p.UserId })
-				end, true)
-				button(r, "Take", 232, 7, 60, 30, function()
-					send("take", { role = data.members[tostring(p.UserId)], id = p.UserId })
-				end)
-			end
-		end
-
-		for i, c in COLORS do
-			local b = button(left, "", 10 + (i - 1) * 37, 250, 30, 24, function() color = c; input.TextColor3 = Color3.fromRGB(c[1], c[2], c[3]) end)
-			b.BackgroundColor3, b.BackgroundTransparency = Color3.fromRGB(c[1], c[2], c[3]), 0
-		end
-		button(left, "Create", 10, 282, 143, 32, function() local name = input.Text:match("^%s*(.-)%s*$")
-			if name == "" then notify("Type a role name first."); return end
-			selected = name
-			send("create", { name = name, color = color })
-			input.Text = "" end, true)
-		button(left, "Rename", 159, 282, 143, 32, function() send("rename", { role = selected, name = input.Text }); end)
-		button(left, "Set color", 10, 320, 143, 32, function() send("color", { role = selected, color = color }) end)
-		button(left, "Delete", 159, 320, 143, 32, function() send("delete", { role = selected }) end)
-		button(left, "Toggle admin powers", 10, 358, 292, 30, function() send("power", { role = selected }) end)
-
-		local function refresh() if page.Visible then task.defer(send, "get") end end
-		connect(Players.PlayerAdded, refresh)
-		connect(Players.PlayerRemoving, refresh)
-		page:GetPropertyChangedSignal("Visible"):Connect(function()
-			if page.Visible then task.spawn(send, "get") end
+			return "Painted " .. c[1]
 		end)
 	end
+	register("Character", "unpaint", "", "Restore body colors", function() unpaint(); return "Colors restored" end)
 
-	---------------------------------------------------------------- Announcements and party
-	do
-		local function send(action, text, extra)
-			local remote = game:GetService("ReplicatedStorage"):FindFirstChild("CommandHubAdmin")
-			if not remote then error("Add CommandHubAdmin.server.lua to ServerScriptService.", 0) end
-			return remote:InvokeServer(action, text, extra)
-		end
-		register("Admin", "announce", "<global|local> <message> [seconds]", "Announce on screen", function(a)
-			local words = table.clone(a)
-			local scope = (words[1] or ""):lower()
-			if scope == "global" or scope == "local" then table.remove(words, 1) else scope = "local" end
-			local seconds = #words > 1 and tonumber(words[#words])
-			if seconds then table.remove(words) end
-			return send("announce", table.concat(words, " "), { scope = scope, seconds = seconds or nil })
-		end)
-		register("Admin", "party", "<player>", "Private server for you two", function(a)
-			if not a[1] then error("Type a player name.", 0) end
-			return send("party", a[1])
-		end)
-
-		local page = pages.Announce
-		local box1 = card(page, 0, 0, 652, 190)
-		label(box1, "New announcement", 16, 10, 300, 22, 16, WHITE, Enum.Font.BuilderSansBold)
-		local input = new("TextBox", { Parent = card(box1, 14, 40, 624, 94), Position = UDim2.fromOffset(12, 8), Size = UDim2.fromOffset(600, 78),
-			BackgroundTransparency = 1, Text = "", PlaceholderText = "Write a message for everyone in this server", PlaceholderColor3 = MUTED,
-			TextColor3 = WHITE, TextSize = 15, Font = Enum.Font.BuilderSans, TextWrapped = true, ClearTextOnFocus = false,
-			TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top })
-		local scope = "local"
-		button(box1, "This server", 14, 144, 140, 34, function(b)
-			scope = scope == "local" and "global" or "local"
-			b.Text = scope == "local" and "This server" or "All servers"
-		end)
-		local secs = new("TextBox", { Parent = card(box1, 162, 144, 120, 34), Size = UDim2.fromOffset(120, 34), BackgroundTransparency = 1,
-			Text = "", PlaceholderText = "Seconds", PlaceholderColor3 = MUTED, TextColor3 = WHITE, TextSize = 14, Font = Enum.Font.BuilderSans })
-		button(box1, "Send", 290, 144, 348, 34, function()
-			if not input.Text:match("%S") then return end
-			execute("announce " .. scope .. " " .. input.Text:gsub("\n", " ") .. " " .. tostring(tonumber(secs.Text) or 7))
-			input.Text = ""
-		end, true)
-		local box2 = card(page, 0, 202, 652, 196)
-		label(box2, "Private party: pick a player", 16, 10, 400, 22, 16, WHITE, Enum.Font.BuilderSansBold)
-		local list = scroller(box2, 10, 38, 632, 150, 4)
-		local function render()
-			clearList(list)
-			for _, p in Players:GetPlayers() do
-				if p ~= player then button(list, "Party with " .. p.DisplayName, 0, 0, 614, 32, function() execute("party " .. p.Name) end) end
-			end
-		end
-		connect(Players.PlayerAdded, render)
-		connect(Players.PlayerRemoving, function() task.defer(render) end)
-		render()
+	local function clearAll()
+		clearFilter(); clearEffects(); unpaint()
+		for name in cosmetics do off(name) end
 	end
-
-	---------------------------------------------------------------- Role commands and name suggestions
-	do
-		local roleNames = {}
-		local function fetchRoles()
-			local remote = game:GetService("ReplicatedStorage"):FindFirstChild("CommandHubAdmin")
-			local data = remote and remote:InvokeServer("roles", "get")
-			if type(data) == "table" then
-				table.clear(roleNames)
-				for name in data.roles do table.insert(roleNames, name) end
-			end
-		end
-		task.spawn(fetchRoles)
-		cmdBox.Focused:Connect(function() task.spawn(fetchRoles) end)
-		local function send(action, who, extra)
-			local remote = game:GetService("ReplicatedStorage"):FindFirstChild("CommandHubAdmin")
-			if not remote then error("Add CommandHubAdmin.server.lua to ServerScriptService.", 0) end
-			return remote:InvokeServer(action, who, extra)
-		end
-		register("Admin", "addrole", "<role> <user>", "Give a player a role", function(a)
-			if #a < 2 then error("Use: addrole <role> <user>", 0) end
-			return send("giverole", a[#a], table.concat(a, " ", 1, #a - 1))
-		end)
-		register("Admin", "takerole", "<user>", "Remove a player's role", function(a)
-			if not a[1] then error("Use: takerole <user>", 0) end
-			return send("takerole", a[1])
-		end)
-
-		completions = function(text)
-			local words = string.split(text, " ")
-			local cmd = #words > 1 and commands[words[1]:lower()]
-			if not cmd then return {} end
-			local slot, typed = #words - 1, words[#words]:lower()
-			local spec = string.split(cmd.args, " ")[slot] or ""
-			if cmd.name == "addrole" and slot > 1 then spec = "<user>" end
-			local choices = {}
-			if spec:find("role") then
-				choices = table.clone(roleNames)
-			elseif spec:find("global") then
-				choices = { "global", "local" }
-			elseif spec:find("player") or spec:find("user") or cmd.name == "friend" then
-				for _, p in Players:GetPlayers() do table.insert(choices, p.Name) end
-				if spec:find("all") then table.insert(choices, "all") end
-			end
-			local head = table.concat(words, " ", 1, #words - 1) .. " "
-			local list = {}
-			for _, choice in choices do
-				if choice:lower():sub(1, #typed) == typed and choice:lower() ~= typed then
-					table.insert(list, { line = head .. choice .. " ", name = choice })
-				end
-			end
-			return list
-		end
-
-		local function use(line)
-			cmdBox.Text = line
-			cmdBox:CaptureFocus()
-			task.defer(function() cmdBox.CursorPosition = #cmdBox.Text + 1 end)
-		end
-		cmdBox:GetPropertyChangedSignal("Text"):Connect(function()
-			task.defer(function()
-				local list = completions(cmdBox.Text)
-				if #list == 0 then return end
-				clearList(suggList)
-				table.clear(rows); table.clear(matches)
-				for i, item in list do
-					local p = Players:FindFirstChild(item.name)
-					local shown = p and (p.DisplayName .. "  @" .. p.Name) or item.name
-					local b = button(suggList, "  " .. shown, 0, 0, 624, 32, function() use(item.line) end, true)
-					b.TextXAlignment, b.LayoutOrder = Enum.TextXAlignment.Left, i
-				end
-				local h = math.min(#list, 5) * 34 + 4
-				sugg.Size, suggList.Size = UDim2.fromOffset(652, h + 10), UDim2.fromOffset(640, h)
-				sugg.Visible = true
-			end)
-		end)
-		connect(UIS.InputBegan, function(i)
-			if i.KeyCode == Enum.KeyCode.Tab and cmdBox:IsFocused() then
-				local list = completions((cmdBox.Text:gsub("\t", "")))
-				if list[1] then task.defer(use, list[1].line) end
-			end
-		end)
+	local plainCleanup = extra.cleanup
+	function extra.cleanup()
+		clearAll()
+		plainCleanup()
 	end
+	gui.Destroying:Connect(clearAll)
+end
 
-	---------------------------------------------------------------- Cards for the new commands
-	do
-		local added = {}
-		for i = firstNew, #order do
-			local c = order[i]
-			local b = button(cmdList, "", 0, 0, 212, 58, function()
-				if c.args:sub(1, 1) == "<" then complete(c); cmdBox:CaptureFocus() else execute(c.name) end
-			end)
-			b.LayoutOrder = i
-			label(b, c.name, 12, 9, 190, 20, 15, WHITE, Enum.Font.BuilderSansBold)
-			label(b, c.desc, 12, 31, 190, 18, 12, MUTED)
-			label(b, c.args, 100, 10, 102, 18, 11, MUTED, nil, Enum.TextXAlignment.Right)
-			added[b] = c.category
-		end
-		-- make the category chips filter these cards too
-		for _, chip in cp:GetChildren() do
-			if chip:IsA("TextButton") then
-				chip.Activated:Connect(function()
-					for b, category in added do b.Visible = chip.Text == "All" or chip.Text == category end
-				end)
-			end
-		end
+---------------------------------------------------------------- Themes, shader and Cmdr mode
+do
+	for _, t in { { "Midnight", 18, 22, 48, 140, 170, 255 }, { "Ocean", 12, 70, 95, 90, 220, 235 }, { "Rose", 110, 50, 75, 255, 150, 190 },
+		{ "Emerald", 16, 75, 55, 90, 235, 160 }, { "Crimson", 90, 15, 25, 255, 95, 95 }, { "Violet", 55, 30, 100, 190, 140, 255 },
+		{ "Sunset", 120, 55, 35, 255, 170, 90 }, { "Gold", 75, 60, 20, 255, 210, 90 },
+		{ "Clear Glass", 235, 240, 250, 255, 255, 255 }, { "Aqua", 120, 200, 225, 190, 245, 255 }, { "Lavender", 170, 155, 220, 225, 210, 255 },
+		{ "Mint", 140, 210, 185, 200, 255, 230 }, { "Peach", 230, 170, 145, 255, 215, 195 }, { "Sky", 135, 180, 235, 200, 225, 255 } } do
+		THEMES[t[1]] = { tint = Color3.fromRGB(t[2], t[3], t[4]), accent = Color3.fromRGB(t[5], t[6], t[7]) }
 	end
-
-	---------------------------------------------------------------- Settings tabs
-
-	-- Commands that run every time you join. Example: { "speed 30", "infjump" }
-	local AUTO = {}
-
-	do
-		-- Grab the old settings sections before rebuilding the page
-		local old = {}
-		for _, c in customScroll:GetChildren() do
-			if c:IsA("Frame") then old[c.LayoutOrder] = c end
-		end
-		local colors, theme, general, frames, style = old[0], old[1], old[2], old[3], old[4]
-
-		local views, chips = {}, {}
-		local current = "Theme"
-		local function open(name)
-			current = name
-			for n, v in views do v.Visible = n == name end
-			for n, b in chips do b.BackgroundTransparency = n == name and 0.6 or 0.93 end
-		end
-
-		local bar = box(pages.Settings, 0, 0, 652, 46, { BackgroundColor3 = WHITE, BackgroundTransparency = 0.93 })
-		corner(bar, 16)
-		stroke(bar, 0.8)
-		for i, name in { "Theme", "Layout", "Effects", "Player", "Auto Run" } do
-			views[name] = scroller(pages.Settings, 0, 54, 652, 344, 10)
-			chips[name] = button(bar, name, 7 + (i - 1) * 128, 7, 122, 32, function() open(name) end)
-		end
-		table.insert(onTheme, function() open(current) end)
-
-		-- A framed card with a title, like the Home tiles
-		local order = 0
-		local function frame(view, title, height)
-			order += 1
-			local c = card(views[view], 0, 0, 640, height + 40)
-			c.LayoutOrder = order
-			label(c, title, 14, 10, 500, 22, 16, WHITE, Enum.Font.BuilderSansBold)
-			return box(c, 0, 38, 640, height)
-		end
-		-- Move the controls between y0 and y1 of an old section into a framed card
-		local function move(view, title, source, y0, y1)
-			local body = frame(view, title, y1 - y0)
-			for _, child in source:GetChildren() do
-				if not child:IsA("GuiObject") then continue end
-				local p = child.Position
-				if p.Y.Offset >= y0 and p.Y.Offset < y1 then
-					child.Position = UDim2.fromOffset(p.X.Offset + 4, p.Y.Offset - y0)
-					child.Parent = body
-				end
-			end
-		end
-
-		move("Theme", "Themes", theme, 28, 112)
-		move("Theme", "Colors", colors, 28, 206)
-		move("Layout", "Position", theme, 150, 270)
-		move("Layout", "Sizes", theme, 280, 340)
-		move("Layout", "Frames (drag a frame by its top)", frames, 30, 146)
-		move("Layout", "Minimized windows", general, 296, 336)
-		move("Effects", "Glass and blur", general, 0, 150)
-		move("Effects", "Animation and sound", general, 170, 260)
-		move("Effects", "Style", style, 30, 170)
-		move("Effects", "Layout presets", style, 180, 220)
-		customScroll:Destroy()
-
-		---------------------------------------------------------------- Player settings
-		local mine, keep = {}, true
-		local function apply(name, value)
-			local ok, err = pcall(commands[name].fn, { tostring(value) })
-			if not ok then notify(tostring(err)) end
-		end
-		local sliders = {}
-		local function stat(body, y, text, name, min, max, default)
-			label(body, text, 18, y, 130, 20, 14)
-			local value = label(body, tostring(default), 560, y, 60, 20, 14, WHITE, Enum.Font.BuilderSansBold, Enum.TextXAlignment.Right)
-			local set = slider(body, 160, y, 380, min, max, default, function(v)
-				v = math.floor(v + 0.5)
-				value.Text = tostring(v)
-				mine[name] = v
-				apply(name, v)
-			end)
-			table.insert(sliders, function() set(default); value.Text = tostring(default) end)
-		end
-
-		local move1 = frame("Player", "Movement", 140)
-		stat(move1, 6, "Walk speed", "speed", 0, 200, 16)
-		stat(move1, 40, "Jump power", "jump", 0, 300, 50)
-		stat(move1, 74, "Hip height", "hipheight", 0, 20, 2)
-		stat(move1, 108, "Gravity", "gravity", 0, 400, 196)
-		local view = frame("Player", "Camera", 36)
-		stat(view, 6, "Field of view", "fov", 40, 120, 70)
-
-		local after = frame("Player", "After respawn", 46)
-		button(after, "Keep my values: On", 18, 2, 290, 34, function(b)
-			keep = not keep
-			b.Text = "Keep my values: " .. (keep and "On" or "Off")
-		end)
-		button(after, "Reset to defaults", 332, 2, 290, 34, function()
-			table.clear(mine)
-			for _, fn in sliders do fn() end
-			execute("reset")
-		end, true)
-
-		---------------------------------------------------------------- Auto run
-		local autoOn = true
-		local remote, loaded = nil, false
-		local function saveAuto()
-			if loaded then task.spawn(pcall, remote.InvokeServer, remote, "save", { list = AUTO, on = autoOn }) end
-		end
-		local function runAll()
-			for _, line in AUTO do
-				local name = line:match("^%s*(%S+)")
-				local t = name and toggles[name:lower()]
-				-- don't switch off a toggle that is already on
-				if not (t and t.isOn()) then execute(line) end
-			end
-		end
-
-		local add = frame("Auto Run", "Add a command", 46)
-		local input = new("TextBox", { Parent = card(add, 14, 2, 480, 34), Position = UDim2.fromOffset(12, 0), Size = UDim2.fromOffset(456, 34),
-			BackgroundTransparency = 1, Text = "", PlaceholderText = "Example: speed 30", PlaceholderColor3 = MUTED, TextColor3 = WHITE,
-			TextSize = 14, Font = Enum.Font.BuilderSans, TextXAlignment = Enum.TextXAlignment.Left, ClearTextOnFocus = false })
-
-		local listBody = frame("Auto Run", "Script list", 130)
-		local list = scroller(listBody, 12, 0, 620, 124, 4)
-		local function render()
-			clearList(list)
-			if #AUTO == 0 then label(list, "Nothing yet. Add a command above.", 0, 0, 500, 28, 14, MUTED) end
-			for i, line in AUTO do
-				local r = card(list, 0, 0, 600, 34)
-				r.LayoutOrder = i
-				label(r, i .. ".  " .. line, 12, 7, 470, 20, 14)
-				button(r, "Remove", 508, 4, 86, 26, function() table.remove(AUTO, i); render(); saveAuto() end)
-			end
-		end
-		button(add, "Add", 504, 2, 122, 34, function()
-			local line = input.Text:match("^%s*(.-)%s*$")
-			local name = (line:match("^%S+") or ""):lower()
-			if not commands[name] then notify("Unknown command."); return end
-			if name == "respawn" or name == "rejoin" then notify("That command would loop forever."); return end
-			table.insert(AUTO, line)
-			input.Text = ""
-			render()
-			saveAuto()
-		end, true)
-		render()
-
-		local controls = frame("Auto Run", "Auto execute", 46)
-		local autoButton = button(controls, "Auto execute: On", 18, 2, 290, 34, function(b)
-			autoOn = not autoOn
-			b.Text = "Auto execute: " .. (autoOn and "On" or "Off")
-			saveAuto()
-		end)
-		button(controls, "Run now", 332, 2, 290, 34, runAll, true)
-
-		local function onSpawn(character)
-			if not (character:WaitForChild("Humanoid", 10) and character:WaitForChild("HumanoidRootPart", 10)) then return end
-			task.wait(0.8)
-			if player.Character ~= character then return end
-			if keep then
-				for name, value in mine do apply(name, value) end
-			end
-			if autoOn then runAll() end
-		end
-		connect(player.CharacterAdded, onSpawn)
-		task.spawn(function()
-			remote = game:GetService("ReplicatedStorage"):WaitForChild("CommandHubSave", 5)
-			if remote then
-				local ok, data = pcall(remote.InvokeServer, remote, "load")
-				if ok and data then
-					loaded = true
-					if data.list then
-						AUTO, autoOn = data.list, data.on
-						autoButton.Text = "Auto execute: " .. (autoOn and "On" or "Off")
-						render()
-					end
-				end
-			end
-			if not loaded then notify("Auto execute list won't be saved this session.") end
-			task.wait(1)
-			if player.Character then onSpawn(player.Character) end
-		end)
-
-		local more = frame("Theme", "More themes", 220)
-		for i, n in { "Midnight", "Ocean", "Rose", "Emerald", "Crimson", "Violet", "Sunset", "Gold", "Clear Glass", "Aqua", "Lavender", "Mint", "Peach", "Sky" } do
-			themeButtons[n] = button(more, n, 8 + (i - 1) % 3 * 212, math.floor((i - 1) / 3) * 44, 204, 36, function()
-				settings.theme, settings.accent, settings.tint = n, nil, nil
+	register("Utility", "theme", "<name>", "Switch theme", function(a)
+		for name in THEMES do
+			if name:lower() == table.concat(a, " "):lower() then
+				settings.theme, settings.accent, settings.tint = name, nil, nil
 				applyTheme()
+				return "Theme " .. name
+			end
+		end
+		error("No theme with that name.", 0)
+	end)
+
+	-- Glossy shader: every part shines, floors the most
+	local saved, made, added = {}, {}, nil
+	local oldSpecular, oldDiffuse
+	local function polish(p)
+		if not p:IsA("BasePart") or p:IsA("Terrain") or p.Transparency >= 0.5 then return end
+		local model = p:FindFirstAncestorOfClass("Model")
+		if model and model:FindFirstChildOfClass("Humanoid") then return end
+		local floor = p.Size.X >= 12 and p.Size.Z >= 12 and p.CFrame.UpVector.Y > 0.95
+		saved[p] = saved[p] or { p.Material, p.Reflectance }
+		p.Material, p.Reflectance = Enum.Material.SmoothPlastic, floor and 0.45 or 0.15
+	end
+	local function stopShader()
+		if not added then return end
+		added:Disconnect(); added = nil
+		for p, old in saved do p.Material, p.Reflectance = old[1], old[2] end
+		table.clear(saved)
+		for _, e in made do e:Destroy() end
+		table.clear(made)
+		Lighting.EnvironmentSpecularScale, Lighting.EnvironmentDiffuseScale = oldSpecular, oldDiffuse
+	end
+	toggle("World", "shader", "", "Glossy look on everything", function() return added ~= nil end, function()
+		if added then return end
+		if toggles.shine.isOn() then toggles.shine.stop() end
+		oldSpecular, oldDiffuse = Lighting.EnvironmentSpecularScale, Lighting.EnvironmentDiffuseScale
+		Lighting.EnvironmentSpecularScale, Lighting.EnvironmentDiffuseScale = 1, 1
+		for _, d in workspace:GetDescendants() do polish(d) end
+		added = workspace.DescendantAdded:Connect(polish)
+		table.insert(made, new("BloomEffect", { Intensity = 0.4, Size = 24, Threshold = 1.5, Parent = Lighting }))
+		table.insert(made, new("SunRaysEffect", { Intensity = 0.12, Parent = Lighting }))
+		table.insert(made, new("ColorCorrectionEffect", { Contrast = 0.1, Saturation = 0.15, Parent = Lighting }))
+	end, stopShader)
+
+	-- Cmdr mode: just a command bar at the top
+	local bar = new("ScreenGui", { Name = "CommandHubCmdr", ResetOnSpawn = false, DisplayOrder = 60, Enabled = false, Parent = playerGui })
+	local back = new("Frame", { AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 12), Size = UDim2.new(0.6, 0, 0, 92),
+		BackgroundColor3 = Color3.fromRGB(14, 14, 16), BackgroundTransparency = 0.15, Parent = bar })
+	corner(back, 12)
+	stroke(back, 0.7)
+	local input = new("TextBox", { Parent = back, Position = UDim2.fromOffset(12, 4), Size = UDim2.new(1, -24, 0, 36), BackgroundTransparency = 1,
+		Text = "", PlaceholderText = "Jeffy Cmdr: type a command, or 'panel' to go back", PlaceholderColor3 = MUTED, TextColor3 = WHITE,
+		TextSize = 17, Font = Enum.Font.Code, TextXAlignment = Enum.TextXAlignment.Left, ClearTextOnFocus = false })
+	local hint = label(back, "", 12, 40, 0, 20, 13, MUTED, Enum.Font.Code)
+	hint.Size = UDim2.new(1, -24, 0, 20)
+	local output = label(back, "", 12, 64, 0, 20, 14, WHITE, Enum.Font.Code)
+	output.Size = UDim2.new(1, -24, 0, 20)
+	local function setMode(cmdr)
+		bar.Enabled, gui.Enabled = cmdr, not cmdr
+		blur.Size = (cmdr or perf.on or not overlayShown()) and 0 or settings.blur
+		if cmdr then task.defer(function() input:CaptureFocus() end) end
+	end
+	register("Utility", "cmdr", "", "Command bar mode (or press ;)", function() setMode(true); return "Cmdr mode" end)
+	register("Utility", "panel", "", "Back to panel mode", function() setMode(false); return "Panel mode" end)
+	input:GetPropertyChangedSignal("Text"):Connect(function()
+		local word = input.Text:lower():match("^%s*(%S*)")
+		local names = {}
+		for _, c in order do
+			if word ~= "" and #names < 6 and c.name:sub(1, #word) == word then table.insert(names, (c.name .. " " .. c.args)) end
+		end
+		local found = completions and completions(input.Text) or {}
+		if found[1] then
+			names = {}
+			for i = 1, math.min(#found, 6) do names[i] = found[i].name end
+		end
+		hint.Text = table.concat(names, "   ")
+		if input.Text:find("\t") then
+			local clean = input.Text:gsub("\t", "")
+			local first = completions(clean)[1]
+			input.Text = first and first.line or clean
+			task.defer(function() input.CursorPosition = #input.Text + 1 end)
+		end
+	end)
+	input.FocusLost:Connect(function(enter)
+		if not enter then return end
+		local line = input.Text
+		input.Text = ""
+		execute(line)
+		local newest
+		for _, l in logList:GetChildren() do
+			if l:IsA("TextLabel") and (not newest or l.LayoutOrder > newest.LayoutOrder) then newest = l end
+		end
+		output.Text = newest and newest.Text or ""
+		if bar.Enabled then task.defer(function() input:CaptureFocus() end) end
+	end)
+	connect(UIS.InputBegan, function(i, processed)
+		if not processed and i.KeyCode == Enum.KeyCode.Semicolon then setMode(not bar.Enabled) end
+	end)
+	local plainCleanup = extra.cleanup
+	function extra.cleanup()
+		stopShader()
+		plainCleanup()
+	end
+	gui.Destroying:Connect(function() stopShader(); bar:Destroy() end)
+end
+
+---------------------------------------------------------------- Moderation and troll commands
+do
+	local function add(category, name, server, desc)
+		register(category, name, server == "unban" and "<userid>" or "<player|all>", desc, function(a)
+			local remote = game:GetService("ReplicatedStorage"):FindFirstChild("CommandHubAdmin")
+			if not remote then error("Add CommandHubAdmin.server.lua to ServerScriptService.", 0) end
+			if not a[1] then error("Type a player name or all, like: " .. name .. " all", 0) end
+			return remote:InvokeServer(server, a[1])
+		end)
+	end
+	for _, c in { { "kick" }, { "ban" }, { "unban" }, { "mute" }, { "unmute" }, { "bring" }, { "pfreeze", "freeze" }, { "punfreeze", "unfreeze" }, { "prespawn", "respawn" } } do
+		add("Moderation", c[1], c[2] or c[1], "Moderate a player")
+	end
+	for _, c in { { "kill" }, { "fling" }, { "launch" }, { "trip" }, { "twirl" }, { "explode" }, { "giant" }, { "tiny" },
+		{ "psit", "sit" }, { "pslow", "slow" }, { "pfast", "fast" }, { "pnormal", "normal" } } do
+		add("Troll", c[1], c[2] or c[1], "Troll a player")
+	end
+end
+
+---------------------------------------------------------------- Admins and nametags
+do
+	local function add(name, args, desc, needs)
+		register("Admin", name, args, desc, function(a)
+			local remote = game:GetService("ReplicatedStorage"):FindFirstChild("CommandHubAdmin")
+			if not remote then error("Add CommandHubAdmin.server.lua to ServerScriptService.", 0) end
+			if #a < needs then error("Use: " .. name .. " " .. args, 0) end
+			return remote:InvokeServer(name, a[1] or "", table.concat(a, " ", 2))
+		end)
+	end
+	add("addadmin", "<username>", "Give someone admin", 1)
+	add("removeadmin", "<username>", "Take admin away", 1)
+	add("admins", "", "List the admins", 0)
+	add("addmod", "<username>", "Give someone moderator", 1)
+	add("removemod", "<username>", "Take moderator away", 1)
+	add("nametags", "<on|off>", "Show nametags", 1)
+	add("tag", "<player> <text>", "Set a nametag title", 2)
+	add("untag", "<player>", "Reset a nametag title", 1)
+end
+
+---------------------------------------------------------------- Roles tab
+do
+	local page = pages.Roles
+	local COLORS = { { 255, 255, 255 }, { 255, 80, 80 }, { 255, 160, 50 }, { 255, 215, 70 }, { 80, 220, 120 }, { 80, 190, 255 }, { 165, 120, 255 }, { 255, 120, 190 } }
+	local selected, color, data = nil, COLORS[1], { roles = {}, members = {} }
+	local left, right = card(page, 0, 0, 312, 398), card(page, 322, 0, 330, 398)
+	label(left, "1. Pick or create a role", 14, 8, 200, 22, 16, WHITE, Enum.Font.BuilderSansBold)
+	local roleList = scroller(left, 8, 34, 296, 170, 4)
+	local input = new("TextBox", { Parent = card(left, 10, 210, 292, 32), Position = UDim2.fromOffset(10, 0), Size = UDim2.fromOffset(272, 32),
+		BackgroundTransparency = 1, Text = "", PlaceholderText = "Role name", PlaceholderColor3 = MUTED, TextColor3 = WHITE,
+		TextSize = 14, Font = Enum.Font.BuilderSans, TextXAlignment = Enum.TextXAlignment.Left, ClearTextOnFocus = false })
+	label(right, "2. Give it to a player", 14, 8, 300, 22, 16, WHITE, Enum.Font.BuilderSansBold)
+	local picked = label(right, "", 14, 32, 302, 18, 13, MUTED)
+	local playerList = scroller(right, 8, 54, 314, 336, 4)
+	local render
+
+	local function send(action, info)
+		local remote = game:GetService("ReplicatedStorage"):FindFirstChild("CommandHubAdmin")
+		if not remote then notify("Add the admin server script first."); return end
+		local result, message = remote:InvokeServer("roles", action, info)
+		if type(result) == "table" then data = result
+		else
+			if message then notify(message) end
+			if action ~= "get" then
+				local fresh = remote:InvokeServer("roles", "get")
+				if type(fresh) == "table" then data = fresh end
+			end
+		end
+		render()
+	end
+
+	function render()
+		clearList(roleList); clearList(playerList)
+		if not (selected and data.roles[selected]) then selected = next(data.roles) end
+		picked.Text = selected and ("Selected role: " .. selected) or "Create a role first"
+		local n = 0
+		for name, role in data.roles do
+			n += 1
+			local b = button(roleList, name .. (role.admin and "  (admin)" or ""), 0, 0, 280, 30, function() selected = name; render() end)
+			b.TextColor3 = Color3.fromRGB(role.color[1], role.color[2], role.color[3])
+			b.BackgroundTransparency = name == selected and 0.6 or 0.9
+		end
+		if n == 0 then label(roleList, "No roles yet. Name one and press Create.", 0, 0, 280, 28, 13, MUTED) end
+		for i, p in Players:GetPlayers() do
+			local r = card(playerList, 0, 0, 298, 44)
+			label(r, p.DisplayName .. (p == player and " (you)" or ""), 10, 4, 150, 18, 14)
+			label(r, data.members[tostring(p.UserId)] or "No role", 10, 23, 150, 16, 12, MUTED)
+			button(r, "Give", 166, 7, 60, 30, function()
+				if not selected then notify("Create a role first."); return end
+				send("give", { role = selected, id = p.UserId })
+			end, true)
+			button(r, "Take", 232, 7, 60, 30, function()
+				send("take", { role = data.members[tostring(p.UserId)], id = p.UserId })
 			end)
 		end
-
-		local mode = frame("Theme", "Mode", 40)
-		mode.Parent.LayoutOrder = 0
-		button(mode, "Panel", 14, 2, 300, 32, function() execute("panel") end, true)
-		button(mode, "Cmdr (press ; to return)", 324, 2, 300, 32, function() execute("cmdr") end)
-
-		open("Theme")
 	end
+
+	for i, c in COLORS do
+		local b = button(left, "", 10 + (i - 1) * 37, 250, 30, 24, function() color = c; input.TextColor3 = Color3.fromRGB(c[1], c[2], c[3]) end)
+		b.BackgroundColor3, b.BackgroundTransparency = Color3.fromRGB(c[1], c[2], c[3]), 0
+	end
+	button(left, "Create", 10, 282, 143, 32, function() local name = input.Text:match("^%s*(.-)%s*$")
+		if name == "" then notify("Type a role name first."); return end
+		selected = name
+		send("create", { name = name, color = color })
+		input.Text = "" end, true)
+	button(left, "Rename", 159, 282, 143, 32, function() send("rename", { role = selected, name = input.Text }); end)
+	button(left, "Set color", 10, 320, 143, 32, function() send("color", { role = selected, color = color }) end)
+	button(left, "Delete", 159, 320, 143, 32, function() send("delete", { role = selected }) end)
+	button(left, "Toggle admin powers", 10, 358, 292, 30, function() send("power", { role = selected }) end)
+
+	local function refresh() if page.Visible then task.defer(send, "get") end end
+	connect(Players.PlayerAdded, refresh)
+	connect(Players.PlayerRemoving, refresh)
+	page:GetPropertyChangedSignal("Visible"):Connect(function()
+		if page.Visible then task.spawn(send, "get") end
+	end)
+end
+
+---------------------------------------------------------------- Announcements and party
+do
+	local function send(action, text, extra)
+		local remote = game:GetService("ReplicatedStorage"):FindFirstChild("CommandHubAdmin")
+		if not remote then error("Add CommandHubAdmin.server.lua to ServerScriptService.", 0) end
+		return remote:InvokeServer(action, text, extra)
+	end
+	register("Admin", "announce", "<global|local> <message> [seconds]", "Announce on screen", function(a)
+		local words = table.clone(a)
+		local scope = (words[1] or ""):lower()
+		if scope == "global" or scope == "local" then table.remove(words, 1) else scope = "local" end
+		local seconds = #words > 1 and tonumber(words[#words])
+		if seconds then table.remove(words) end
+		return send("announce", table.concat(words, " "), { scope = scope, seconds = seconds or nil })
+	end)
+	register("Admin", "party", "<player>", "Private server for you two", function(a)
+		if not a[1] then error("Type a player name.", 0) end
+		return send("party", a[1])
+	end)
+
+	local page = pages.Announce
+	local box1 = card(page, 0, 0, 652, 190)
+	label(box1, "New announcement", 16, 10, 300, 22, 16, WHITE, Enum.Font.BuilderSansBold)
+	local input = new("TextBox", { Parent = card(box1, 14, 40, 624, 94), Position = UDim2.fromOffset(12, 8), Size = UDim2.fromOffset(600, 78),
+		BackgroundTransparency = 1, Text = "", PlaceholderText = "Write a message for everyone in this server", PlaceholderColor3 = MUTED,
+		TextColor3 = WHITE, TextSize = 15, Font = Enum.Font.BuilderSans, TextWrapped = true, ClearTextOnFocus = false,
+		TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top })
+	local scope = "local"
+	button(box1, "This server", 14, 144, 140, 34, function(b)
+		scope = scope == "local" and "global" or "local"
+		b.Text = scope == "local" and "This server" or "All servers"
+	end)
+	local secs = new("TextBox", { Parent = card(box1, 162, 144, 120, 34), Size = UDim2.fromOffset(120, 34), BackgroundTransparency = 1,
+		Text = "", PlaceholderText = "Seconds", PlaceholderColor3 = MUTED, TextColor3 = WHITE, TextSize = 14, Font = Enum.Font.BuilderSans })
+	button(box1, "Send", 290, 144, 348, 34, function()
+		if not input.Text:match("%S") then return end
+		execute("announce " .. scope .. " " .. input.Text:gsub("\n", " ") .. " " .. tostring(tonumber(secs.Text) or 7))
+		input.Text = ""
+	end, true)
+	local box2 = card(page, 0, 202, 652, 196)
+	label(box2, "Private party: pick a player", 16, 10, 400, 22, 16, WHITE, Enum.Font.BuilderSansBold)
+	local list = scroller(box2, 10, 38, 632, 150, 4)
+	local function render()
+		clearList(list)
+		for _, p in Players:GetPlayers() do
+			if p ~= player then button(list, "Party with " .. p.DisplayName, 0, 0, 614, 32, function() execute("party " .. p.Name) end) end
+		end
+	end
+	connect(Players.PlayerAdded, render)
+	connect(Players.PlayerRemoving, function() task.defer(render) end)
+	render()
+end
+
+---------------------------------------------------------------- Role commands and name suggestions
+do
+	local roleNames = {}
+	local function fetchRoles()
+		local remote = game:GetService("ReplicatedStorage"):FindFirstChild("CommandHubAdmin")
+		local data = remote and remote:InvokeServer("roles", "get")
+		if type(data) == "table" then
+			table.clear(roleNames)
+			for name in data.roles do table.insert(roleNames, name) end
+		end
+	end
+	task.spawn(fetchRoles)
+	cmdBox.Focused:Connect(function() task.spawn(fetchRoles) end)
+	local function send(action, who, extra)
+		local remote = game:GetService("ReplicatedStorage"):FindFirstChild("CommandHubAdmin")
+		if not remote then error("Add CommandHubAdmin.server.lua to ServerScriptService.", 0) end
+		return remote:InvokeServer(action, who, extra)
+	end
+	register("Admin", "addrole", "<role> <user>", "Give a player a role", function(a)
+		if #a < 2 then error("Use: addrole <role> <user>", 0) end
+		return send("giverole", a[#a], table.concat(a, " ", 1, #a - 1))
+	end)
+	register("Admin", "takerole", "<user>", "Remove a player's role", function(a)
+		if not a[1] then error("Use: takerole <user>", 0) end
+		return send("takerole", a[1])
+	end)
+
+	completions = function(text)
+		local words = string.split(text, " ")
+		local cmd = #words > 1 and commands[words[1]:lower()]
+		if not cmd then return {} end
+		local slot, typed = #words - 1, words[#words]:lower()
+		local spec = string.split(cmd.args, " ")[slot] or ""
+		if cmd.name == "addrole" and slot > 1 then spec = "<user>" end
+		local choices = {}
+		if spec:find("role") then
+			choices = table.clone(roleNames)
+		elseif spec:find("global") then
+			choices = { "global", "local" }
+		elseif spec:find("player") or spec:find("user") or cmd.name == "friend" then
+			for _, p in Players:GetPlayers() do table.insert(choices, p.Name) end
+			if spec:find("all") then table.insert(choices, "all") end
+		end
+		local head = table.concat(words, " ", 1, #words - 1) .. " "
+		local list = {}
+		for _, choice in choices do
+			if choice:lower():sub(1, #typed) == typed and choice:lower() ~= typed then
+				table.insert(list, { line = head .. choice .. " ", name = choice })
+			end
+		end
+		return list
+	end
+
+	local function use(line)
+		cmdBox.Text = line
+		cmdBox:CaptureFocus()
+		task.defer(function() cmdBox.CursorPosition = #cmdBox.Text + 1 end)
+	end
+	cmdBox:GetPropertyChangedSignal("Text"):Connect(function()
+		task.defer(function()
+			local list = completions(cmdBox.Text)
+			if #list == 0 then return end
+			clearList(suggList)
+			table.clear(rows); table.clear(matches)
+			for i, item in list do
+				local p = Players:FindFirstChild(item.name)
+				local shown = p and (p.DisplayName .. "  @" .. p.Name) or item.name
+				local b = button(suggList, "  " .. shown, 0, 0, 624, 32, function() use(item.line) end, true)
+				b.TextXAlignment, b.LayoutOrder = Enum.TextXAlignment.Left, i
+			end
+			local h = math.min(#list, 5) * 34 + 4
+			sugg.Size, suggList.Size = UDim2.fromOffset(652, h + 10), UDim2.fromOffset(640, h)
+			sugg.Visible = true
+		end)
+	end)
+	connect(UIS.InputBegan, function(i)
+		if i.KeyCode == Enum.KeyCode.Tab and cmdBox:IsFocused() then
+			local list = completions((cmdBox.Text:gsub("\t", "")))
+			if list[1] then task.defer(use, list[1].line) end
+		end
+	end)
+end
+
+---------------------------------------------------------------- Cards for the new commands
+do
+	local added = {}
+	for i = firstNew, #order do
+		local c = order[i]
+		local b = button(cmdList, "", 0, 0, 212, 58, function()
+			if c.args:sub(1, 1) == "<" then complete(c); cmdBox:CaptureFocus() else execute(c.name) end
+		end)
+		b.LayoutOrder = i
+		label(b, c.name, 12, 9, 190, 20, 15, WHITE, Enum.Font.BuilderSansBold)
+		label(b, c.desc, 12, 31, 190, 18, 12, MUTED)
+		label(b, c.args, 100, 10, 102, 18, 11, MUTED, nil, Enum.TextXAlignment.Right)
+		added[b] = c.category
+	end
+	-- make the category chips filter these cards too
+	for _, chip in cp:GetChildren() do
+		if chip:IsA("TextButton") then
+			chip.Activated:Connect(function()
+				for b, category in added do b.Visible = chip.Text == "All" or chip.Text == category end
+			end)
+		end
+	end
+end
+
+---------------------------------------------------------------- Settings tabs
+
+-- Commands that run every time you join. Example: { "speed 30", "infjump" }
+local AUTO = {}
+
+do
+	-- Grab the old settings sections before rebuilding the page
+	local old = {}
+	for _, c in customScroll:GetChildren() do
+		if c:IsA("Frame") then old[c.LayoutOrder] = c end
+	end
+	local colors, theme, general, frames, style = old[0], old[1], old[2], old[3], old[4]
+
+	local views, chips = {}, {}
+	local current = "Theme"
+	local function open(name)
+		current = name
+		for n, v in views do v.Visible = n == name end
+		for n, b in chips do b.BackgroundTransparency = n == name and 0.6 or 0.93 end
+	end
+
+	local bar = box(pages.Settings, 0, 0, 652, 46, { BackgroundColor3 = WHITE, BackgroundTransparency = 0.93 })
+	corner(bar, 16)
+	stroke(bar, 0.8)
+	for i, name in { "Theme", "Layout", "Effects", "Player", "Auto Run" } do
+		views[name] = scroller(pages.Settings, 0, 54, 652, 344, 10)
+		chips[name] = button(bar, name, 7 + (i - 1) * 128, 7, 122, 32, function() open(name) end)
+	end
+	table.insert(onTheme, function() open(current) end)
+
+	-- A framed card with a title, like the Home tiles
+	local order = 0
+	local function frame(view, title, height)
+		order += 1
+		local c = card(views[view], 0, 0, 640, height + 40)
+		c.LayoutOrder = order
+		label(c, title, 14, 10, 500, 22, 16, WHITE, Enum.Font.BuilderSansBold)
+		return box(c, 0, 38, 640, height)
+	end
+	-- Move the controls between y0 and y1 of an old section into a framed card
+	local function move(view, title, source, y0, y1)
+		local body = frame(view, title, y1 - y0)
+		for _, child in source:GetChildren() do
+			if not child:IsA("GuiObject") then continue end
+			local p = child.Position
+			if p.Y.Offset >= y0 and p.Y.Offset < y1 then
+				child.Position = UDim2.fromOffset(p.X.Offset + 4, p.Y.Offset - y0)
+				child.Parent = body
+			end
+		end
+	end
+
+	move("Theme", "Themes", theme, 28, 112)
+	move("Theme", "Colors", colors, 28, 206)
+	move("Layout", "Position", theme, 150, 270)
+	move("Layout", "Sizes", theme, 280, 340)
+	move("Layout", "Frames (drag a frame by its top)", frames, 30, 146)
+	move("Layout", "Minimized windows", general, 296, 336)
+	move("Effects", "Glass and blur", general, 0, 150)
+	move("Effects", "Animation and sound", general, 170, 260)
+	move("Effects", "Style", style, 30, 170)
+	move("Effects", "Layout presets", style, 180, 220)
+	customScroll:Destroy()
+
+	---------------------------------------------------------------- Player settings
+	local mine, keep = {}, true
+	local function apply(name, value)
+		local ok, err = pcall(commands[name].fn, { tostring(value) })
+		if not ok then notify(tostring(err)) end
+	end
+	local sliders = {}
+	local function stat(body, y, text, name, min, max, default)
+		label(body, text, 18, y, 130, 20, 14)
+		local value = label(body, tostring(default), 560, y, 60, 20, 14, WHITE, Enum.Font.BuilderSansBold, Enum.TextXAlignment.Right)
+		local set = slider(body, 160, y, 380, min, max, default, function(v)
+			v = math.floor(v + 0.5)
+			value.Text = tostring(v)
+			mine[name] = v
+			apply(name, v)
+		end)
+		table.insert(sliders, function() set(default); value.Text = tostring(default) end)
+	end
+
+	local move1 = frame("Player", "Movement", 140)
+	stat(move1, 6, "Walk speed", "speed", 0, 200, 16)
+	stat(move1, 40, "Jump power", "jump", 0, 300, 50)
+	stat(move1, 74, "Hip height", "hipheight", 0, 20, 2)
+	stat(move1, 108, "Gravity", "gravity", 0, 400, 196)
+	local view = frame("Player", "Camera", 36)
+	stat(view, 6, "Field of view", "fov", 40, 120, 70)
+
+	local after = frame("Player", "After respawn", 46)
+	button(after, "Keep my values: On", 18, 2, 290, 34, function(b)
+		keep = not keep
+		b.Text = "Keep my values: " .. (keep and "On" or "Off")
+	end)
+	button(after, "Reset to defaults", 332, 2, 290, 34, function()
+		table.clear(mine)
+		for _, fn in sliders do fn() end
+		execute("reset")
+	end, true)
+
+	---------------------------------------------------------------- Auto run
+	local autoOn = true
+	local remote, loaded = nil, false
+	local function saveAuto()
+		if loaded then task.spawn(pcall, remote.InvokeServer, remote, "save", { list = AUTO, on = autoOn }) end
+	end
+	local function runAll()
+		for _, line in AUTO do
+			local name = line:match("^%s*(%S+)")
+			local t = name and toggles[name:lower()]
+			-- don't switch off a toggle that is already on
+			if not (t and t.isOn()) then execute(line) end
+		end
+	end
+
+	local add = frame("Auto Run", "Add a command", 46)
+	local input = new("TextBox", { Parent = card(add, 14, 2, 480, 34), Position = UDim2.fromOffset(12, 0), Size = UDim2.fromOffset(456, 34),
+		BackgroundTransparency = 1, Text = "", PlaceholderText = "Example: speed 30", PlaceholderColor3 = MUTED, TextColor3 = WHITE,
+		TextSize = 14, Font = Enum.Font.BuilderSans, TextXAlignment = Enum.TextXAlignment.Left, ClearTextOnFocus = false })
+
+	local listBody = frame("Auto Run", "Script list", 130)
+	local list = scroller(listBody, 12, 0, 620, 124, 4)
+	local function render()
+		clearList(list)
+		if #AUTO == 0 then label(list, "Nothing yet. Add a command above.", 0, 0, 500, 28, 14, MUTED) end
+		for i, line in AUTO do
+			local r = card(list, 0, 0, 600, 34)
+			r.LayoutOrder = i
+			label(r, i .. ".  " .. line, 12, 7, 470, 20, 14)
+			button(r, "Remove", 508, 4, 86, 26, function() table.remove(AUTO, i); render(); saveAuto() end)
+		end
+	end
+	button(add, "Add", 504, 2, 122, 34, function()
+		local line = input.Text:match("^%s*(.-)%s*$")
+		local name = (line:match("^%S+") or ""):lower()
+		if not commands[name] then notify("Unknown command."); return end
+		if name == "respawn" or name == "rejoin" then notify("That command would loop forever."); return end
+		table.insert(AUTO, line)
+		input.Text = ""
+		render()
+		saveAuto()
+	end, true)
+	render()
+
+	local controls = frame("Auto Run", "Auto execute", 46)
+	local autoButton = button(controls, "Auto execute: On", 18, 2, 290, 34, function(b)
+		autoOn = not autoOn
+		b.Text = "Auto execute: " .. (autoOn and "On" or "Off")
+		saveAuto()
+	end)
+	button(controls, "Run now", 332, 2, 290, 34, runAll, true)
+
+	local function onSpawn(character)
+		if not (character:WaitForChild("Humanoid", 10) and character:WaitForChild("HumanoidRootPart", 10)) then return end
+		task.wait(0.8)
+		if player.Character ~= character then return end
+		if keep then
+			for name, value in mine do apply(name, value) end
+		end
+		if autoOn then runAll() end
+	end
+	connect(player.CharacterAdded, onSpawn)
+	task.spawn(function()
+		remote = game:GetService("ReplicatedStorage"):WaitForChild("CommandHubSave", 5)
+		if remote then
+			local ok, data = pcall(remote.InvokeServer, remote, "load")
+			if ok and data then
+				loaded = true
+				if data.list then
+					AUTO, autoOn = data.list, data.on
+					autoButton.Text = "Auto execute: " .. (autoOn and "On" or "Off")
+					render()
+				end
+			end
+		end
+		if not loaded then notify("Auto execute list won't be saved this session.") end
+		task.wait(1)
+		if player.Character then onSpawn(player.Character) end
+	end)
+
+	local more = frame("Theme", "More themes", 220)
+	for i, n in { "Midnight", "Ocean", "Rose", "Emerald", "Crimson", "Violet", "Sunset", "Gold", "Clear Glass", "Aqua", "Lavender", "Mint", "Peach", "Sky" } do
+		themeButtons[n] = button(more, n, 8 + (i - 1) % 3 * 212, math.floor((i - 1) / 3) * 44, 204, 36, function()
+			settings.theme, settings.accent, settings.tint = n, nil, nil
+			applyTheme()
+		end)
+	end
+
+	local mode = frame("Theme", "Mode", 40)
+	mode.Parent.LayoutOrder = 0
+	button(mode, "Panel", 14, 2, 300, 32, function() execute("panel") end, true)
+	button(mode, "Cmdr (press ; to return)", 324, 2, 300, 32, function() execute("cmdr") end)
+
+	open("Theme")
+end
 
 end
 
