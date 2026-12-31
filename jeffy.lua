@@ -7,13 +7,6 @@ local Lighting = game:GetService("Lighting")
 local SoundService = game:GetService("SoundService")
 
 local player = Players.LocalPlayer
-local OWNERS = { "Razvi531" }
-local HUB_ADMIN = false
-if not RunService:IsStudio() and not table.find(OWNERS, player.Name) then
-	local remote = game:GetService("ReplicatedStorage"):WaitForChild("CommandHubAdmin", 10)
-	HUB_ADMIN = remote ~= nil and remote:InvokeServer("check", "") == true
-	if not HUB_ADMIN then return end
-end
 local playerGui = player:WaitForChild("PlayerGui")
 local old = playerGui:FindFirstChild("CommandHub")
 if old then old:Destroy() end
@@ -513,7 +506,7 @@ register("Utility", "friend", "<name>", "Send a friend request", function(a)
 	error("No player in this server matches that name.", 0)
 end)
 register("Utility", "open", "<tab>", "Open a tab", function(a)
-	for _, n in { "Home", "Commands", "Players", "Settings" } do
+	for _, n in { "Home", "Commands", "Settings" } do
 		if n:lower() == (a[1] or ""):lower() then task.defer(showTab, n); return "Opened " .. n end
 	end
 	error("No tab with that name.", 0)
@@ -769,7 +762,7 @@ for _, l in { brand, title2 } do
 		Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.3), NumberSequenceKeypoint.new(0.5, 0), NumberSequenceKeypoint.new(1, 0.3) }) }))
 end
 local pages = {}
-for _, n in { "Home", "Commands", "Players", "Settings" } do
+for _, n in { "Home", "Commands", "Settings" } do
 	pages[n] = box(main, 24, 64, 652, 398, { Visible = false })
 end
 local function card(parent, x, y, w, h)
@@ -795,10 +788,10 @@ do
 		TextColor3 = WHITE, TextSize = 15, Font = Enum.Font.BuilderSans, TextXAlignment = Enum.TextXAlignment.Left, ClearTextOnFocus = false })
 	hFps, hSpeed, hFov = stat(home, "Frame rate", 0, 50, 210), stat(home, "Walk speed", 221, 50, 210), stat(home, "Field of view", 442, 50, 210)
 
-	for i, name in { "Commands", "Players", "Settings" } do
-		local b = button(home, "", (i - 1) * 88, 132, 82, 266, function() showTab(name) end)
-		label(b, name, 0, 30, 82, 24, 14, WHITE, Enum.Font.BuilderSansBold, Enum.TextXAlignment.Center)
-		local icon = box(b, 14, 118, 30, 30)
+	for i, name in { "Commands", "Settings" } do
+		local b = button(home, "", (i - 1) * 134, 132, 128, 266, function() showTab(name) end)
+		label(b, name, 0, 30, 128, 24, 14, WHITE, Enum.Font.BuilderSansBold, Enum.TextXAlignment.Center)
+		local icon = box(b, 49, 118, 30, 30)
 		new("UIScale", { Scale = 1.8, Parent = icon })
 		homeTiles[name] = icon
 	end
@@ -853,7 +846,7 @@ do
 			local b = button(found, "  " .. text, 0, 0, 624, 32, function() search.Text = ""; fn() end)
 			b.TextXAlignment, b.LayoutOrder = Enum.TextXAlignment.Left, count
 		end
-		for _, t in { { "Home", "" }, { "Commands", "" }, { "Players", "spectate esp teleport copy" },
+		for _, t in { { "Home", "" }, { "Commands", "" },
 			{ "Settings", "theme position text size dock panel profile blur transparency glass sound animation scale performance settings" } } do
 			hit("Tab: " .. t[1], t[2], function() showTab(t[1]) end)
 		end
@@ -1589,44 +1582,7 @@ do
 		gui.Destroying:Connect(function() stopShader(); bar:Destroy() end)
 	end
 
-	---------------------------------------------------------------- Moderation and troll commands
-	do
-		local function add(category, name, server, desc)
-			register(category, name, server == "unban" and "<userid>" or "<player|all>", desc, function(a)
-				local remote = game:GetService("ReplicatedStorage"):FindFirstChild("CommandHubAdmin")
-				if not remote then error("Add CommandHubAdmin.server.lua to ServerScriptService.", 0) end
-				if not a[1] then error("Type a player name or all, like: " .. name .. " all", 0) end
-				return remote:InvokeServer(server, a[1])
-			end)
-		end
-		for _, c in { { "kick" }, { "ban" }, { "unban" }, { "mute" }, { "unmute" }, { "bring" }, { "pfreeze", "freeze" }, { "punfreeze", "unfreeze" }, { "prespawn", "respawn" } } do
-			add("Moderation", c[1], c[2] or c[1], "Moderate a player")
-		end
-		for _, c in { { "kill" }, { "fling" }, { "launch" }, { "trip" }, { "twirl" }, { "explode" }, { "giant" }, { "tiny" },
-			{ "psit", "sit" }, { "pslow", "slow" }, { "pfast", "fast" }, { "pnormal", "normal" } } do
-			add("Troll", c[1], c[2] or c[1], "Troll a player")
-		end
-	end
-
-	---------------------------------------------------------------- Admins and nametags
-	do
-		local function add(name, args, desc, needs)
-			register("Admin", name, args, desc, function(a)
-				local remote = game:GetService("ReplicatedStorage"):FindFirstChild("CommandHubAdmin")
-				if not remote then error("Add CommandHubAdmin.server.lua to ServerScriptService.", 0) end
-				if #a < needs then error("Use: " .. name .. " " .. args, 0) end
-				return remote:InvokeServer(name, a[1] or "", table.concat(a, " ", 2))
-			end)
-		end
-		add("addadmin", "<username>", "Give someone admin", 1)
-		add("removeadmin", "<username>", "Take admin away", 1)
-		add("admins", "", "List the admins", 0)
-		add("addmod", "<username>", "Give someone moderator", 1)
-		add("removemod", "<username>", "Take moderator away", 1)
-		add("nametags", "<on|off>", "Show nametags", 1)
-		add("tag", "<player> <text>", "Set a nametag title", 2)
-		add("untag", "<player>", "Reset a nametag title", 1)
-	end
+	-- Moderation, troll and admin commands removed: the hub is unlocked for everyone.
 
 
 
@@ -1857,119 +1813,11 @@ do
 end
 
 
----------------------------------------------------------------- Players tab
--- Works for you in Studio, in a game you own, or if your UserId is listed here.
-local ADMINS = {}
-local isAdmin = HUB_ADMIN or RunService:IsStudio() or table.find(ADMINS, player.UserId) ~= nil
-	or (game.CreatorType == Enum.CreatorType.User and game.CreatorId == player.UserId)
+---------------------------------------------------------------- Players tab removed: hub is unlocked for everyone
 local espTick = function() end
-do
-	local lp = pages.Players
-	if not isAdmin then
-		label(lp, "Player tools are only available to the game's owner and admins.", 0, 0, 652, 30, 16, MUTED)
-	else
-		local espFolder = new("Folder", { Name = "CommandHubESP", Parent = workspace })
-		local esp, spectating = {}, nil
-		local copyBox = new("TextBox", { Parent = card(lp, 0, 0, 652, 38), Position = UDim2.fromOffset(12, 0), Size = UDim2.fromOffset(628, 38),
-			BackgroundTransparency = 1, Text = "", PlaceholderText = "Press Copy on a player, then Ctrl+C", PlaceholderColor3 = MUTED,
-			TextColor3 = WHITE, TextSize = 15, Font = Enum.Font.BuilderSans, TextXAlignment = Enum.TextXAlignment.Left,
-			ClearTextOnFocus = false, TextEditable = false })
-		local list = scroller(lp, 0, 48, 652, 350)
-		local render
-
-		local function removeEsp(p)
-			local e = esp[p]
-			if e then e.highlight:Destroy(); e.tag:Destroy(); esp[p] = nil end
-		end
-		local function addEsp(p)
-			local hl = new("Highlight", { FillTransparency = 0.85, FillColor = WHITE, OutlineColor = WHITE,
-				DepthMode = Enum.HighlightDepthMode.AlwaysOnTop, Parent = espFolder })
-			local tag = new("BillboardGui", { Size = UDim2.fromOffset(180, 22), StudsOffset = Vector3.new(0, 3.5, 0), AlwaysOnTop = true, Parent = espFolder })
-			local text = label(tag, p.DisplayName, 0, 0, 180, 22, 14, WHITE, Enum.Font.BuilderSansBold, Enum.TextXAlignment.Center)
-			text.TextStrokeTransparency = 0.3
-			esp[p] = { highlight = hl, tag = tag, text = text }
-		end
-		local function stopSpectate()
-			spectating = nil
-			local c = player.Character
-			local hum = c and c:FindFirstChildOfClass("Humanoid")
-			if hum then cam.CameraSubject = hum end
-		end
-
-		function render()
-			clearList(list)
-			local n = 0
-			for _, p in Players:GetPlayers() do
-				if p == player then continue end
-				n += 1
-				local row = card(list, 0, 0, 636, 52)
-				row.LayoutOrder = n
-				local img = new("ImageLabel", { Parent = row, Position = UDim2.fromOffset(8, 8), Size = UDim2.fromOffset(36, 36), BackgroundTransparency = 0.9,
-					Image = ("rbxthumb://type=AvatarHeadShot&id=%d&w=150&h=150"):format(math.max(p.UserId, 1)) })
-				corner(img, 18)
-				label(row, p.DisplayName, 54, 7, 190, 20, 15, WHITE, Enum.Font.BuilderSansMedium)
-				label(row, "@" .. p.Name, 54, 28, 190, 16, 12, MUTED)
-				button(row, "Go to", 256, 9, 80, 34, function()
-					local root = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
-					if not root then notify("That player has no character right now."); return end
-					local ok, err = pcall(teleport, (root.CFrame * CFrame.new(0, 0, 5)).Position)
-					notify(ok and "Teleported to " .. p.DisplayName or tostring(err))
-				end)
-				button(row, spectating == p and "Stop" or "Spectate", 344, 9, 100, 34, function()
-					if spectating == p then
-						stopSpectate()
-					else
-						local hum = p.Character and p.Character:FindFirstChildOfClass("Humanoid")
-						if not hum then notify("That player has no character right now."); return end
-						spectating = p
-						cam.CameraSubject = hum
-					end
-					render()
-				end, spectating == p)
-				button(row, esp[p] and "ESP on" or "ESP", 452, 9, 80, 34, function()
-					if esp[p] then removeEsp(p) else addEsp(p) end
-					render()
-				end, esp[p] ~= nil)
-				button(row, "Copy", 540, 9, 86, 34, function()
-					copyBox.Text = p.Name
-					copyBox:CaptureFocus()
-					copyBox.SelectionStart, copyBox.CursorPosition = 1, #p.Name + 1
-					notify("Name selected. Press Ctrl+C.")
-				end)
-			end
-			if n == 0 then label(list, "No other players in this server yet.", 0, 0, 500, 30, 15, MUTED) end
-		end
-
-		function espTick()
-			for p, e in esp do
-				local c = p.Character
-				local root = c and c:FindFirstChild("HumanoidRootPart")
-				e.highlight.Adornee, e.tag.Adornee = c, root
-				if root then
-					local d = (root.Position - cam.CFrame.Position).Magnitude
-					e.text.Text = ("%s  %.0f studs"):format(p.DisplayName, d)
-				end
-			end
-			if spectating then
-				local hum = spectating.Character and spectating.Character:FindFirstChildOfClass("Humanoid")
-				if hum and cam.CameraSubject ~= hum then cam.CameraSubject = hum end
-			end
-		end
-
-		connect(Players.PlayerAdded, function() render() end)
-		connect(Players.PlayerRemoving, function(p)
-			removeEsp(p)
-			if spectating == p then stopSpectate() end
-			task.defer(render)
-		end)
-		connect(player.CharacterAdded, function() spectating = nil; render() end)
-		gui.Destroying:Connect(function() stopSpectate(); espFolder:Destroy() end)
-		render()
-	end
-end
 
 ---------------------------------------------------------------- Dock
-dockHolder, dock = glass(stage, 288, 44, 22)
+dockHolder, dock = glass(stage, 212, 44, 22)
 dockHolder.AnchorPoint = Vector2.new(0.5, 1)
 dockHolder.Position = UDim2.new(0.5, 0, 1, -12)
 for _, d in dockHolder:GetDescendants() do
@@ -2148,7 +1996,7 @@ local function close()
 	end)
 	updateDock()
 end
-for i, n in { "Home", "Commands", "Players", "Settings", "Player" } do
+for i, n in { "Home", "Commands", "Settings" } do
 	local b = button(dock, "", (i - 1) * 40 + 46, 4, 36, 36, function()
 		if isOpen and activeTab == n then close() else showTab(n) end
 	end)
@@ -2349,7 +2197,7 @@ local function setHidden(value)
 		if reopen then showTab() else playSfx("open") end
 	end
 end
-local hide = button(dock, "X", 246, 4, 36, 36, function() setHidden(true) end)
+local hide = button(dock, "X", 170, 4, 36, 36, function() setHidden(true) end)
 hide:FindFirstChildOfClass("UICorner").CornerRadius = UDim.new(1, 0)
 hide.Sweep:FindFirstChildOfClass("UICorner").CornerRadius = UDim.new(1, 0)
 
